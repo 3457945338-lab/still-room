@@ -80,31 +80,11 @@ label,
   mix-blend-mode: soft-light;
 }
 
+/* Legacy CSS stripe layer kept inert; rain & snow are now rendered seamlessly in 3D WebGL */
 .weather-rain {
-  inset: -12%;
+  display: none;
   opacity: 0;
-  background-image:
-    repeating-linear-gradient(
-      104deg,
-      transparent 0 13px,
-      rgba(205, 222, 238, 0.22) 14px,
-      transparent 15px 31px
-    ),
-    repeating-linear-gradient(
-      104deg,
-      transparent 0 27px,
-      rgba(194, 214, 233, 0.12) 28px,
-      transparent 29px 58px
-    );
-  background-size: 67px 128px, 119px 196px;
-  filter: blur(0.25px);
-  transform: translate3d(0, -8%, 0);
-  transition: opacity 1.2s ease;
-  animation: rainfall 560ms linear infinite;
-}
-
-@keyframes rainfall {
-  to { transform: translate3d(-18px, 20%, 0); }
+  pointer-events: none;
 }
 
 .entry-screen {
@@ -857,6 +837,7 @@ body.entered .audio-visualizer.is-playing:hover {
   bottom: clamp(20px, 3vw, 38px);
   z-index: 7;
   width: min(340px, calc(100% - 40px));
+  pointer-events: none;
 }
 
 #talkToggle {
@@ -869,6 +850,7 @@ body.entered .audio-visualizer.is-playing:hover {
   background: rgba(14, 22, 35, 0.68);
   font-size: 12px;
   cursor: pointer;
+  pointer-events: auto;
 }
 
 .talk-dot {
@@ -888,6 +870,7 @@ body.entered .audio-visualizer.is-playing:hover {
   background: rgba(12, 20, 32, 0.66);
   box-shadow: 0 20px 60px rgba(3, 8, 15, 0.2);
   backdrop-filter: blur(16px);
+  pointer-events: auto;
 }
 
 .talk-head {
@@ -2165,7 +2148,9 @@ body.capture .footnote {
     z-index: 8;
   }
 
-  body.music-open .talk {
+  body.music-open .talk,
+  body.music-open .talk #talkToggle,
+  body.music-open .talk .talk-panel {
     opacity: 0;
     pointer-events: none;
   }

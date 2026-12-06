@@ -4982,6 +4982,547 @@ function createNightMeteorSystem() {
 
 const nightMeteors = createNightMeteorSystem();
 
+// =========================================================================
+// 3D ALPINE PRECIPITATION SYSTEM (Crystalline tumbling snow & soft rain)
+// Replaces legacy CSS diagonal stripes with smooth GPU-wrapped 3D particles
+// =========================================================================
+function makeSnowflakeAtlasTexture() {
+  // 512x512 high-detail 2x2 atlas (256x256 per tile) of plush hexagonal goose-feather snowflakes
+  const { canvas: atlas, ctx } = createSafe2DCanvas(512, 512);
+  ctx.clearRect(0, 0, 512, 512);
+
+  const drawSoftCore = (cx, cy, r, peakAlpha) => {
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, `rgba(255,255,255,${peakAlpha})`);
+    g.addColorStop(0.42, `rgba(246,251,255,${peakAlpha * 0.65})`);
+    g.addColorStop(0.78, `rgba(232,244,255,${peakAlpha * 0.2})`);
+    g.addColorStop(1, "rgba(230,242,255,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  const drawHexCore = (cx, cy, r, alpha) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+    ctx.shadowColor = "rgba(235,246,255,0.85)";
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    for (let k = 0; k < 6; k += 1) {
+      const a = (k * Math.PI) / 3;
+      const x = Math.sin(a) * r;
+      const y = -Math.cos(a) * r;
+      if (k === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const drawPlushArm = (armLen, spineW, branches, tipBlobR = 5.5) => {
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    // Outer downy feather glow + crisp snowy core
+    for (const [blur, widthMul, alpha] of [
+      [12, 1.9, 0.38],
+      [4, 1.15, 0.72],
+      [0, 0.78, 0.96]
+    ]) {
+      ctx.shadowColor = "rgba(240,249,255,0.9)";
+      ctx.shadowBlur = blur;
+      ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
+      ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+
+      ctx.lineWidth = spineW * widthMul;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -armLen);
+      ctx.stroke();
+
+      for (const [yOff, bLen, bW, subLen] of branches) {
+        ctx.lineWidth = bW * widthMul;
+        const bx = bLen * 0.76;
+        const by = yOff - bLen * 0.66;
+        ctx.beginPath();
+        ctx.moveTo(0, yOff);
+        ctx.lineTo(-bx, by);
+        ctx.moveTo(0, yOff);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+
+        if (subLen > 0) {
+          ctx.lineWidth = bW * 0.68 * widthMul;
+          const midX = bx * 0.56;
+          const midY = yOff - bLen * 0.37;
+          ctx.beginPath();
+          ctx.moveTo(-midX, midY);
+          ctx.lineTo(-midX - subLen * 0.32, midY - subLen * 0.92);
+          ctx.moveTo(midX, midY);
+          ctx.lineTo(midX + subLen * 0.32, midY - subLen * 0.92);
+          ctx.stroke();
+        }
+      }
+
+      if (tipBlobR > 0) {
+        ctx.beginPath();
+        ctx.arc(0, -armLen, tipBlobR * (0.7 + widthMul * 0.25), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.shadowBlur = 0;
+  };
+
+  // Tile 0 (top-left): Classic lush 6-branch goose-feather snowflake (鹅毛大雪主晶)
+  {
+    const cx = 128;
+    const cy = 128;
+    drawSoftCore(cx, cy, 88, 0.36);
+    drawHexCore(cx, cy, 24, 0.72);
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (let k = 0; k < 6; k += 1) {
+      ctx.save();
+      ctx.rotate((k * Math.PI) / 3);
+      drawPlushArm(
+        92,
+        7.4,
+        [
+          [-26, 32, 5.4, 13],
+          [-48, 34, 5.2, 13],
+          [-68, 25, 4.5, 9],
+          [-82, 14, 3.8, 0]
+        ],
+        5.8
+      );
+      ctx.restore();
+    }
+    ctx.restore();
+    drawSoftCore(cx, cy, 28, 0.95);
+  }
+
+  // Tile 1 (top-right): Broad plush 6-petal downy feather snowflake (丰盈羽绒六角雪)
+  {
+    const cx = 384;
+    const cy = 128;
+    drawSoftCore(cx, cy, 94, 0.42);
+    drawHexCore(cx, cy, 32, 0.78);
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (let k = 0; k < 6; k += 1) {
+      ctx.save();
+      ctx.rotate((k * Math.PI) / 3);
+      // Soft diamond plume petal along each arm
+      ctx.fillStyle = "rgba(255,255,255,0.46)";
+      ctx.shadowColor = "rgba(236,247,255,0.85)";
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.moveTo(0, -14);
+      ctx.quadraticCurveTo(22, -46, 0, -90);
+      ctx.quadraticCurveTo(-22, -46, 0, -14);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      drawPlushArm(
+        88,
+        8.0,
+        [
+          [-30, 30, 5.8, 10],
+          [-54, 28, 5.2, 8],
+          [-74, 16, 4.4, 0]
+        ],
+        6.5
+      );
+      ctx.restore();
+    }
+    ctx.restore();
+    drawSoftCore(cx, cy, 34, 0.96);
+  }
+
+  // Tile 2 (bottom-left): Frosted hexagonal rosette with feathery tips (六角冰花雪)
+  {
+    const cx = 128;
+    const cy = 384;
+    drawSoftCore(cx, cy, 90, 0.4);
+    drawHexCore(cx, cy, 38, 0.65);
+    ctx.save();
+    ctx.translate(cx, cy);
+    // Frosted hexagonal ring
+    ctx.strokeStyle = "rgba(255,255,255,0.88)";
+    ctx.lineWidth = 5.5;
+    ctx.shadowColor = "rgba(238,248,255,0.9)";
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    for (let k = 0; k < 6; k += 1) {
+      const a = (k * Math.PI) / 3;
+      const hx = Math.sin(a) * 44;
+      const hy = -Math.cos(a) * 44;
+      if (k === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    for (let k = 0; k < 6; k += 1) {
+      ctx.save();
+      ctx.rotate((k * Math.PI) / 3);
+      drawPlushArm(
+        90,
+        6.8,
+        [
+          [-44, 28, 5.0, 10],
+          [-66, 24, 4.6, 0],
+          [-80, 13, 3.8, 0]
+        ],
+        6.0
+      );
+      ctx.restore();
+    }
+    ctx.restore();
+    drawSoftCore(cx, cy, 30, 0.94);
+  }
+
+  // Tile 3 (bottom-right): Soft 6-lobed fluffy snow blossom (柔和绒毛六瓣雪朵)
+  {
+    const cx = 384;
+    const cy = 384;
+    drawSoftCore(cx, cy, 86, 0.48);
+    drawSoftCore(cx, cy, 38, 0.94);
+    for (let k = 0; k < 6; k += 1) {
+      const a = (k * Math.PI) / 3;
+      drawSoftCore(cx + Math.sin(a) * 42, cy - Math.cos(a) * 42, 34, 0.78);
+      drawSoftCore(cx + Math.sin(a) * 68, cy - Math.cos(a) * 68, 22, 0.56);
+    }
+  }
+
+  const tex = canvasToSafeTexture(atlas, {
+    colorSpace: THREE.SRGBColorSpace,
+    generateMipmaps: true
+  });
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+function createWeatherPrecipitationSystem() {
+  const snowAtlasTex = makeSnowflakeAtlasTexture();
+  const snowCount = isSoftwareRenderer ? 750 : 2100;
+  const fgCount = Math.floor(snowCount * 0.30);
+  const midCount = Math.floor(snowCount * 0.42);
+  const snowPositions = new Float32Array(snowCount * 3);
+  const snowSpeeds = new Float32Array(snowCount);
+  const snowSizes = new Float32Array(snowCount);
+  const snowPhases = new Float32Array(snowCount);
+  const snowDrifts = new Float32Array(snowCount);
+  const snowSpins = new Float32Array(snowCount);
+  const snowTiles = new Float32Array(snowCount * 2);
+  const snowLayers = new Float32Array(snowCount);
+
+  for (let i = 0; i < snowCount; i += 1) {
+    const isFg = i < fgCount;
+    const isMid = !isFg && i < fgCount + midCount;
+    const spanXZ = isFg ? 20 : isMid ? 30 : 44;
+    const spanY = isFg ? 15 : isMid ? 20 : 24;
+    snowPositions[i * 3] = (seededRandom(i * 11 + 8101) - 0.5) * spanXZ;
+    snowPositions[i * 3 + 1] = seededRandom(i * 11 + 8102) * spanY;
+    snowPositions[i * 3 + 2] = (seededRandom(i * 11 + 8103) - 0.5) * spanXZ;
+    // Buoyant goose-feather snow drift
+    snowSpeeds[i] = isFg
+      ? 0.72 + seededRandom(i * 11 + 8104) * 0.58
+      : isMid
+        ? 0.90 + seededRandom(i * 11 + 8104) * 0.68
+        : 1.00 + seededRandom(i * 11 + 8104) * 0.78;
+    // Two sizes smaller than initial 29px version: delicate 7-13.5px hexagonal goose-feather flakes
+    snowSizes[i] = isFg
+      ? 5.6 + seededRandom(i * 11 + 8105) * 4.8
+      : isMid
+        ? 3.0 + seededRandom(i * 11 + 8105) * 2.8
+        : 1.6 + seededRandom(i * 11 + 8105) * 1.7;
+    snowPhases[i] = seededRandom(i * 11 + 8106) * Math.PI * 2;
+    // Gentle, calm sway amplitude — serene alpine breeze without busy zig-zagging
+    snowDrifts[i] = isFg
+      ? 0.42 + seededRandom(i * 11 + 8107) * 0.34
+      : isMid
+        ? 0.34 + seededRandom(i * 11 + 8107) * 0.28
+        : 0.25 + seededRandom(i * 11 + 8107) * 0.24;
+    snowSpins[i] = (seededRandom(i * 11 + 8108) - 0.5) * (isFg ? 1.15 : 0.85);
+    const tileIdx = isFg
+      ? Math.floor(seededRandom(i * 11 + 8109) * 3)
+      : isMid
+        ? Math.floor(seededRandom(i * 11 + 8109) * 4)
+        : 3;
+    snowTiles[i * 2] = (tileIdx % 2) * 0.5;
+    snowTiles[i * 2 + 1] = Math.floor(tileIdx / 2) * 0.5;
+    snowLayers[i] = isFg ? 1.0 : isMid ? 0.5 : 0.0;
+  }
+
+  const snowGeo = new THREE.BufferGeometry();
+  snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPositions, 3));
+  snowGeo.setAttribute("aSpeed", new THREE.BufferAttribute(snowSpeeds, 1));
+  snowGeo.setAttribute("aSize", new THREE.BufferAttribute(snowSizes, 1));
+  snowGeo.setAttribute("aPhase", new THREE.BufferAttribute(snowPhases, 1));
+  snowGeo.setAttribute("aDrift", new THREE.BufferAttribute(snowDrifts, 1));
+  snowGeo.setAttribute("aSpin", new THREE.BufferAttribute(snowSpins, 1));
+  snowGeo.setAttribute("aTile", new THREE.BufferAttribute(snowTiles, 2));
+  snowGeo.setAttribute("aLayer", new THREE.BufferAttribute(snowLayers, 1));
+
+  const snowUniforms = {
+    uTime: { value: 0 },
+    uCenter: { value: new THREE.Vector3() },
+    uStrength: { value: 0 },
+    uDaylight: { value: 0.4 },
+    uPixelRatio: { value: renderer.getPixelRatio() },
+    uAtlas: { value: snowAtlasTex }
+  };
+
+  const snowMat = new THREE.ShaderMaterial({
+    uniforms: snowUniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    vertexShader: `
+      attribute float aSpeed;
+      attribute float aSize;
+      attribute float aPhase;
+      attribute float aDrift;
+      attribute float aSpin;
+      attribute vec2 aTile;
+      attribute float aLayer;
+      uniform float uTime;
+      uniform vec3 uCenter;
+      uniform float uPixelRatio;
+      varying float vAlpha;
+      varying float vAngle;
+      varying vec2 vTile;
+      varying float vLayer;
+
+      void main() {
+        float spanXZ = mix(44.0, 20.0, aLayer);
+        float spanY = mix(24.0, 15.0, aLayer);
+        float halfXZ = spanXZ * 0.5;
+        float baseY = uCenter.y - mix(5.8, 3.8, aLayer);
+
+        // Serene highland breeze slant + gentle narrow sway
+        float windX = mix(1.18, 0.96, aLayer);
+        float gustSurge = sin(uTime * 0.32) * 0.24;
+        float wx = mod(position.x - uTime * windX - gustSurge - uCenter.x + halfXZ, spanXZ) - halfXZ + uCenter.x;
+        float wz = mod(position.z + uTime * 0.22 - uCenter.z + halfXZ, spanXZ) - halfXZ + uCenter.z;
+        float wy = mod(position.y - uTime * aSpeed - baseY, spanY) + baseY;
+
+        wx += (sin(uTime * 0.78 + aPhase) + 0.25 * sin(uTime * 1.45 + aPhase * 1.9)) * aDrift;
+        wz += (cos(uTime * 0.68 + aPhase * 1.3) + 0.20 * cos(uTime * 1.25 + aPhase)) * aDrift * 0.55;
+        wy += sin(uTime * 0.85 + aPhase * 1.6) * 0.04;
+
+        vec4 mvPosition = modelViewMatrix * vec4(wx, wy, wz, 1.0);
+        float dist = length(mvPosition.xyz);
+
+        float relY = (wy - baseY) / spanY;
+        float edgeY = smoothstep(0.0, 0.14, relY) * (1.0 - smoothstep(0.86, 1.0, relY));
+        float nearFade = smoothstep(2.0, 4.4, dist);
+        float farFade = 1.0 - smoothstep(mix(18.0, 9.5, aLayer), mix(28.0, 14.5, aLayer), dist);
+
+        // Gentle crystalline shimmer as goose-feather flakes drift serenely
+        float shimmer = 0.88 + 0.12 * sin(uTime * 1.7 + aPhase * 2.3);
+        vAlpha = edgeY * nearFade * farFade * shimmer;
+        vAngle = aPhase + uTime * aSpin + sin(uTime * 0.8 + aPhase) * 0.14;
+        vTile = aTile;
+        vLayer = aLayer;
+
+        float scaleDist = mix(82.0, 56.0, aLayer) / max(2.1, -mvPosition.z);
+        float maxPt = mix(5.0, 13.5, aLayer);
+        gl_PointSize = clamp(aSize * scaleDist, 1.8, maxPt) * uPixelRatio;
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      uniform sampler2D uAtlas;
+      uniform float uStrength;
+      uniform float uDaylight;
+      varying float vAlpha;
+      varying float vAngle;
+      varying vec2 vTile;
+      varying float vLayer;
+
+      void main() {
+        vec2 p = gl_PointCoord - vec2(0.5);
+        float c = cos(vAngle);
+        float s = sin(vAngle);
+        vec2 rp = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
+        if (abs(rp.x) > 0.48 || abs(rp.y) > 0.48) discard;
+
+        // Map rotated local UV strictly inside the selected 2x2 canvas atlas tile (flipY=true)
+        vec2 tileUv = vec2(rp.x + 0.5, 0.5 - rp.y);
+        vec2 atlasUv = vec2(vTile.x + tileUv.x * 0.5, (0.5 - vTile.y) + tileUv.y * 0.5);
+
+        vec4 tex = texture2D(uAtlas, atlasUv);
+        if (tex.a < 0.02) discard;
+
+        vec3 snowCol = mix(vec3(0.93, 0.97, 1.0), vec3(0.995, 0.998, 1.0), uDaylight);
+        float layerGain = mix(0.76, 0.95, vLayer);
+        float alpha = tex.a * vAlpha * uStrength * layerGain * mix(0.84, 0.96, uDaylight);
+        if (alpha < 0.006) discard;
+        gl_FragColor = vec4(snowCol, alpha);
+      }
+    `
+  });
+
+  const snowPoints = new THREE.Points(snowGeo, snowMat);
+  snowPoints.frustumCulled = false;
+  snowPoints.renderOrder = 3;
+  snowPoints.visible = false;
+  scene.add(snowPoints);
+
+  const rainCount = isSoftwareRenderer ? 300 : 760;
+  const rainPositions = new Float32Array(rainCount * 2 * 3);
+  const rainSpeeds = new Float32Array(rainCount * 2);
+  const rainLens = new Float32Array(rainCount * 2);
+  const rainEnds = new Float32Array(rainCount * 2);
+  const rainOpacities = new Float32Array(rainCount * 2);
+
+  for (let i = 0; i < rainCount; i += 1) {
+    const rx = (seededRandom(i * 13 + 9201) - 0.5) * 32;
+    const ry = seededRandom(i * 13 + 9202) * 24;
+    const rz = (seededRandom(i * 13 + 9203) - 0.5) * 32;
+    const spd = 11.0 + seededRandom(i * 13 + 9204) * 5.8;
+    const len = 0.56 + seededRandom(i * 13 + 9205) * 0.58;
+    const opa = 0.58 + seededRandom(i * 13 + 9206) * 0.42;
+    for (let v = 0; v < 2; v += 1) {
+      const idx = i * 2 + v;
+      rainPositions[idx * 3] = rx;
+      rainPositions[idx * 3 + 1] = ry;
+      rainPositions[idx * 3 + 2] = rz;
+      rainSpeeds[idx] = spd;
+      rainLens[idx] = len;
+      rainEnds[idx] = v;
+      rainOpacities[idx] = opa;
+    }
+  }
+
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+  rainGeo.setAttribute("aSpeed", new THREE.BufferAttribute(rainSpeeds, 1));
+  rainGeo.setAttribute("aLen", new THREE.BufferAttribute(rainLens, 1));
+  rainGeo.setAttribute("aEnd", new THREE.BufferAttribute(rainEnds, 1));
+  rainGeo.setAttribute("aOpacity", new THREE.BufferAttribute(rainOpacities, 1));
+
+  const rainUniforms = {
+    uTime: { value: 0 },
+    uCenter: { value: new THREE.Vector3() },
+    uStrength: { value: 0 },
+    uDaylight: { value: 0.4 }
+  };
+
+  const rainMat = new THREE.ShaderMaterial({
+    uniforms: rainUniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    vertexShader: `
+      attribute float aSpeed;
+      attribute float aLen;
+      attribute float aEnd;
+      attribute float aOpacity;
+      uniform float uTime;
+      uniform vec3 uCenter;
+      varying float vAlpha;
+      varying float vEnd;
+
+      void main() {
+        float spanX = 32.0;
+        float spanY = 24.0;
+        float spanZ = 32.0;
+        float halfX = spanX * 0.5;
+        float halfZ = spanZ * 0.5;
+        float baseY = uCenter.y - 5.0;
+
+        float wx = mod(position.x - uTime * 1.15 - uCenter.x + halfX, spanX) - halfX + uCenter.x;
+        float wz = mod(position.z + uTime * 0.28 - uCenter.z + halfZ, spanZ) - halfZ + uCenter.z;
+        float wy = mod(position.y - uTime * aSpeed - baseY, spanY) + baseY;
+
+        vec3 streakDir = normalize(vec3(-0.11, -1.0, 0.03));
+        vec3 worldPos = vec3(wx, wy, wz) + streakDir * (aLen * aEnd);
+
+        vec4 mvPosition = modelViewMatrix * vec4(worldPos, 1.0);
+        float dist = length(mvPosition.xyz);
+
+        float relY = (wy - baseY) / spanY;
+        float edgeY = smoothstep(0.0, 0.14, relY) * (1.0 - smoothstep(0.86, 1.0, relY));
+        float nearFade = smoothstep(2.4, 5.2, dist);
+        float farFade = 1.0 - smoothstep(13.5, 22.0, dist);
+
+        vAlpha = edgeY * nearFade * farFade * aOpacity;
+        vEnd = aEnd;
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      uniform float uStrength;
+      uniform float uDaylight;
+      varying float vAlpha;
+      varying float vEnd;
+
+      void main() {
+        float taper = mix(0.14, 1.0, vEnd);
+        vec3 rainCol = mix(vec3(0.74, 0.84, 0.94), vec3(0.88, 0.93, 0.98), uDaylight);
+        float alpha = taper * vAlpha * uStrength * mix(0.34, 0.48, uDaylight);
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(rainCol, alpha);
+      }
+    `
+  });
+
+  const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+  rainLines.frustumCulled = false;
+  rainLines.renderOrder = 3;
+  rainLines.visible = false;
+  scene.add(rainLines);
+
+  let snowStrength = 0;
+  let rainStrength = 0;
+
+  const update = (delta, elapsed, targetState) => {
+    const ease = 1 - Math.exp(-Math.max(0.001, delta) * 2.2);
+    const snowTarget = targetState?.snowTarget || 0;
+    const rainTarget = targetState?.rainTarget || 0;
+    const daylight = targetState?.daylight ?? 0.4;
+
+    snowStrength += (snowTarget - snowStrength) * ease;
+    rainStrength += (rainTarget - rainStrength) * ease;
+
+    if (snowStrength > 0.004) {
+      snowPoints.visible = true;
+      snowUniforms.uTime.value = elapsed;
+      snowUniforms.uCenter.value.copy(camera.position);
+      snowUniforms.uStrength.value = snowStrength;
+      snowUniforms.uDaylight.value = daylight;
+      snowUniforms.uPixelRatio.value = renderer.getPixelRatio();
+    } else {
+      snowPoints.visible = false;
+      snowStrength = 0;
+    }
+
+    if (rainStrength > 0.004) {
+      rainLines.visible = true;
+      rainUniforms.uTime.value = elapsed;
+      rainUniforms.uCenter.value.copy(camera.position);
+      rainUniforms.uStrength.value = rainStrength;
+      rainUniforms.uDaylight.value = daylight;
+    } else {
+      rainLines.visible = false;
+      rainStrength = 0;
+    }
+  };
+
+  return { update };
+}
+
+const weatherPrecip = createWeatherPrecipitationSystem();
+const precipState = { rainTarget: 0, snowTarget: 0, daylight: 0.4 };
+
 function makeMistTexture() {
   const { canvas: textureCanvas, ctx: context } = createSafe2DCanvas(512, 192);
   context.clearRect(0, 0, 512, 192);
@@ -7543,6 +8084,8 @@ function fixedDemoDate() {
   if (demoMode === "clear-day") return new Date(`${datePart}T12:30:00+08:00`);
   if (demoMode === "rain-day") return new Date(`${datePart}T11:30:00+08:00`);
   if (demoMode === "rain-night") return new Date(`${datePart}T22:30:00+08:00`);
+  if (demoMode === "snow-day") return new Date(`${datePart}T11:30:00+08:00`);
+  if (demoMode === "snow-night") return new Date(`${datePart}T22:30:00+08:00`);
   if (demoMode === "2am") return new Date(`${datePart}T02:00:00+08:00`);
   return new Date(`${datePart}T18:20:00+08:00`);
 }
@@ -7553,6 +8096,8 @@ function demoLabel(mode) {
     "clear-night": "demo_clear_night",
     "rain-day": "demo_rain_day",
     "rain-night": "demo_rain_night",
+    "snow-day": "demo_snow_day",
+    "snow-night": "demo_snow_night",
     sunrise: "demo_sunrise",
     sunset: "demo_sunset",
     "sunrise-sequence": "demo_sunrise_sequence",
@@ -7624,8 +8169,9 @@ const fixedDate = demoMode && !sequenceMode ? fixedDemoDate() : null;
 if (demoMode) {
   demoBadge.hidden = false;
   const rainDemo = demoMode === "rain-day" || demoMode === "rain-night";
-  weatherState.cloudCover = rainDemo ? 98 : demoMode === "2am" || demoMode === "clear-night" || demoMode === "night" ? 6 : 12;
-  weatherState.code = rainDemo ? 63 : 1;
+  const snowDemo = demoMode === "snow-day" || demoMode === "snow-night";
+  weatherState.cloudCover = rainDemo || snowDemo ? 98 : demoMode === "2am" || demoMode === "clear-night" || demoMode === "night" ? 6 : 12;
+  weatherState.code = snowDemo ? 73 : rainDemo ? 63 : 1;
   weatherState.description = demoLabel(demoMode);
   weatherState.available = true;
   updateDemoBadgeText();
@@ -7692,13 +8238,18 @@ function updateAtmosphere(now, force = false) {
   const daylight = smoothstep(-0.09, 0.16, altitude);
   const night = 1 - smoothstep(-0.15, 0.02, altitude);
   const cloud = clamp(weatherState.cloudCover / 100, 0, 1);
+  const snowy =
+    (weatherState.code >= 71 && weatherState.code <= 77) ||
+    (weatherState.code >= 85 && weatherState.code <= 86);
   const rainy =
-    (weatherState.code >= 51 && weatherState.code <= 82) ||
+    (weatherState.code >= 51 && weatherState.code <= 67) ||
+    (weatherState.code >= 80 && weatherState.code <= 82) ||
     (weatherState.code >= 95 && weatherState.code <= 99);
+  const stormy = rainy || snowy;
   const golden =
     smoothstep(-0.04, 0.09, altitude) *
     (1 - smoothstep(0.2, 0.56, altitude)) *
-    (rainy ? 0 : 1) *
+    (stormy ? 0 : 1) *
     (1 - cloud * 0.58);
   const cloudSoftening = Math.pow(Math.max(0, 1 - cloud), 1.2);
   const moonVisible =
@@ -7712,7 +8263,7 @@ function updateAtmosphere(now, force = false) {
     : 0;
   const starVisibility = night * (1 - cloud * 0.88) * (1 - moonStrength * 0.2);
 
-  if (rainy) {
+  if (stormy) {
     tempColorA.copy(SKY_TOP_RAIN_NIGHT).lerp(SKY_TOP_RAIN_DAY, daylight);
     tempColorB.copy(SKY_HORIZON_RAIN_NIGHT).lerp(SKY_HORIZON_RAIN_DAY, daylight);
   } else {
@@ -7729,14 +8280,14 @@ function updateAtmosphere(now, force = false) {
   skyMaterial.uniforms.glow.value = (0.1 + golden * 1.12) * daylight;
   skyMaterial.uniforms.sunColor.value.set(0xffe0bd).lerp(SKY_SUN_GOLD_TINT, golden * 0.82);
 
-  if (rainy) {
+  if (stormy) {
     scene.fog.color.copy(FOG_RAIN_NIGHT).lerp(FOG_RAIN_DAY, daylight);
   } else {
     scene.fog.color.copy(FOG_NIGHT).lerp(FOG_DAY, daylight).lerp(FOG_GOLD, golden * 0.42);
   }
   scene.fog.density =
-    (rainy ? 0.0019 : 0.001) +
-    cloud * (rainy ? 0.0013 : 0.0011) +
+    (rainy ? 0.0019 : snowy ? 0.00145 : 0.001) +
+    cloud * (rainy ? 0.0013 : snowy ? 0.0011 : 0.0011) +
     (1 - daylight) * 0.0003;
 
   if (realTerrainShader) {
@@ -7747,24 +8298,24 @@ function updateAtmosphere(now, force = false) {
       12,
       58
     );
-    realTerrainShader.uniforms.terrainAlpenglowLower.value = alpenglowLower;
-    const terrainAlpenglowStrength = rainy
+    const terrainAlpenglowStrength = stormy
       ? 0
       : Math.min(1.2, golden * cloudSoftening * 1.8 * sunsetSequenceBalance);
+    realTerrainShader.uniforms.terrainAlpenglowLower.value = alpenglowLower;
     realTerrainShader.uniforms.terrainAlpenglowStrength.value = terrainAlpenglowStrength;
     realTerrainShader.uniforms.terrainSparkleTime.value = performance.now() * 0.001;
   }
   if (snowSparkles && snowSparkleUniforms) {
     snowSparkleUniforms.time.value = performance.now() * 0.001;
     snowSparkleUniforms.strength.value =
-      rainy ? 0 : golden * cloudSoftening * sunsetSequenceBalance;
+      stormy ? 0 : golden * cloudSoftening * sunsetSequenceBalance;
     snowSparkles.visible = snowSparkleUniforms.strength.value > 0.02;
   }
 
   sunLight.position.copy(sun.direction).multiplyScalar(360).add(sunTargetPosition);
   const directSun = smoothstep(-0.035, 0.015, altitude);
   // Keep plateau daytime crisp under scattered clouds & overcast without losing sunrise/sunset contrast
-  const dayCloudTransmit = rainy
+  const dayCloudTransmit = stormy
     ? 0.34
     : 0.44 + 0.56 * Math.pow(Math.max(0, 1 - cloud), 0.85);
   const sunTransmit = THREE.MathUtils.lerp(
@@ -7779,21 +8330,22 @@ function updateAtmosphere(now, force = false) {
   sunLight.color.set(0xfff4e6).lerp(DIRECT_SUN_GOLD_TINT, golden * 0.92);
   sunLight.visible = sunLight.intensity > 0.008;
 
-  const clearNightBoost = rainy ? 0 : night * (1 - cloud * 0.72);
+  const clearNightBoost = stormy ? 0 : night * (1 - cloud * 0.72);
 
   hemisphere.intensity =
-    ((rainy ? 0.5 : 0.84 + clearNightBoost * 0.48) + daylight * (rainy ? 1.02 : 1.12)) *
+    ((rainy ? 0.54 : snowy ? 0.86 : 0.84 + clearNightBoost * 0.48) +
+      daylight * (rainy ? 1.02 : snowy ? 1.1 : 1.12)) *
     (1 - golden * 0.24);
-  nightSkyAmbient.set(rainy ? 0x26323e : 0x6f94cf);
-  daylightSkyAmbient.set(rainy ? 0xa5b4bf : 0xcfdff0);
+  nightSkyAmbient.set(rainy ? 0x26323e : snowy ? 0x567094 : 0x6f94cf);
+  daylightSkyAmbient.set(rainy ? 0xa5b4bf : snowy ? 0xc6d5e2 : 0xcfdff0);
   hemisphere.color.copy(nightSkyAmbient).lerp(daylightSkyAmbient, daylight);
-  nightGroundBounce.set(rainy ? 0x151b1f : 0x2d4059);
-  daylightGroundBounce.set(rainy ? 0x596256 : 0x73795c);
+  nightGroundBounce.set(rainy ? 0x151b1f : snowy ? 0x28384a : 0x2d4059);
+  daylightGroundBounce.set(stormy ? 0x596256 : 0x73795c);
   hemisphere.groundColor.copy(nightGroundBounce).lerp(daylightGroundBounce, daylight);
 
   fillLight.intensity =
-    (rainy ? 0.13 : 0.26 + clearNightBoost * 0.32) +
-    daylight * (rainy ? 0.42 : 0.5) * (1 - golden * 0.65);
+    (rainy ? 0.14 : snowy ? 0.28 : 0.26 + clearNightBoost * 0.32) +
+    daylight * (stormy ? 0.42 : 0.5) * (1 - golden * 0.65);
   fillLight.color
     .set(0x9ab8e8)
     .lerp(daylightFillTint, daylight * (1 - golden * 0.5))
@@ -7802,10 +8354,10 @@ function updateAtmosphere(now, force = false) {
   goldenScatter.target.position.copy(sunTargetPosition);
   goldenScatter.target.updateMatrixWorld();
   goldenScatter.intensity =
-    rainy ? 0 : golden * cloudSoftening * 0.3 * sunsetSequenceBalance;
+    stormy ? 0 : golden * cloudSoftening * 0.3 * sunsetSequenceBalance;
   goldenScatter.visible = goldenScatter.intensity > 0.008;
 
-  // High-altitude silvery starlight / moonlight key so snow peaks & meadow glow cleanly on starry nights
+  // High-altitude silvery starlight / moonlight key so snow peaks & meadow glow cleanly on starry/snowy nights
   if (moonStrength > 0.08) {
     moonLight.position.copy(moonDirection).multiplyScalar(300).add(sunTargetPosition);
   } else {
@@ -7814,7 +8366,8 @@ function updateAtmosphere(now, force = false) {
   moonLight.target.position.copy(sunTargetPosition);
   moonLight.target.updateMatrixWorld();
   moonLight.color.set(moonStrength > 0.08 ? 0xb4ccf5 : 0x9ec0f2);
-  moonLight.intensity = Math.max(moonStrength * 1.18, clearNightBoost * 0.95);
+  const snowNightLift = snowy ? night * 0.42 : 0;
+  moonLight.intensity = Math.max(moonStrength * 1.18, clearNightBoost * 0.95, snowNightLift);
   moonLight.visible = moonLight.intensity > 0.01;
 
   const sunVisible = sun.direction.y > -0.045;
@@ -7826,11 +8379,15 @@ function updateAtmosphere(now, force = false) {
   moonSprite.visible = moonVisible;
   moonSprite.position.copy(moonDirection).multiplyScalar(410);
   moonSpriteMaterial.opacity = moonVisible ? clamp(moonStrength * 1.15, 0, 0.72) : 0;
-  const nextRainOpacity = rainy ? String(0.16 + daylight * 0.16) : "0";
-  if (nextRainOpacity !== lastRainOpacity) {
-    lastRainOpacity = nextRainOpacity;
-    rainLayer.style.opacity = nextRainOpacity;
+
+  // Keep legacy CSS stripe layer disabled; drive seamless 3D snow/rain particles instead
+  if (lastRainOpacity !== "0") {
+    lastRainOpacity = "0";
+    if (rainLayer) rainLayer.style.opacity = "0";
   }
+  precipState.rainTarget = rainy ? 1 : 0;
+  precipState.snowTarget = snowy ? 1 : 0;
+  precipState.daylight = daylight;
   ambiencePlayer?.setRainy(rainy);
 
   for (const sprite of mistSprites) {
@@ -7839,7 +8396,7 @@ function updateAtmosphere(now, force = false) {
   }
 
   renderer.toneMappingExposure =
-    (rainy ? 0.76 : 1.06) +
+    (rainy ? 0.76 : snowy ? 0.94 : 1.06) +
     daylight * (rainy ? 0.58 : 0.60) -
     golden * daylight * 0.18;
 
@@ -9360,6 +9917,7 @@ renderer.setAnimationLoop(() => {
   updateAtmosphere(new Date());
   skyMaterial.uniforms.starTime.value = elapsed;
   nightMeteors.update(frameDelta, skyMaterial.uniforms.night.value);
+  weatherPrecip.update(frameDelta, elapsed, precipState);
   const audioEnergy = renderAudioVisualizer(elapsed);
   if (meadowCampground) meadowCampground.update(elapsed, audioEnergy);
   if (meadowGrassWind) meadowGrassWind.uniforms.windTime.value = elapsed;
