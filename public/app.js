@@ -153,7 +153,7 @@ const mentionMenu = document.querySelector("#mentionMenu");
 canvas.tabIndex = -1;
 
 const MUSIC_PREFERENCE_KEY = "still-room-music-enabled";
-const MUSIC_VOLUME_KEY = "still-room-music-volume-v3";
+const MUSIC_VOLUME_KEY = "still-room-music-volume-v4";
 const MUSIC_MODE_KEY = "still-room-music-mode";
 const MUSIC_TRACK_KEY = "still-room-music-track-v2";
 const AMBIENCE_ENABLED_KEY = "still-room-ambience-enabled-v3";
@@ -187,7 +187,7 @@ function readMusicVolume() {
   } catch {
     // ignore storage errors
   }
-  return 0.42;
+  return 0.32;
 }
 
 function readAmbienceEnabled() {
