@@ -5208,9 +5208,9 @@ function makeSnowflakeAtlasTexture() {
 
 function createWeatherPrecipitationSystem() {
   const snowAtlasTex = makeSnowflakeAtlasTexture();
-  const snowCount = isSoftwareRenderer ? 750 : 2100;
-  const fgCount = Math.floor(snowCount * 0.30);
-  const midCount = Math.floor(snowCount * 0.42);
+  const snowCount = isSoftwareRenderer ? 1150 : 3600;
+  const fgCount = Math.floor(snowCount * 0.16);
+  const midCount = Math.floor(snowCount * 0.29);
   const snowPositions = new Float32Array(snowCount * 3);
   const snowSpeeds = new Float32Array(snowCount);
   const snowSizes = new Float32Array(snowCount);
@@ -5223,36 +5223,38 @@ function createWeatherPrecipitationSystem() {
   for (let i = 0; i < snowCount; i += 1) {
     const isFg = i < fgCount;
     const isMid = !isFg && i < fgCount + midCount;
-    const spanXZ = isFg ? 20 : isMid ? 30 : 44;
-    const spanY = isFg ? 15 : isMid ? 20 : 24;
+    const spanXZ = isFg ? 20 : isMid ? 38 : 92;
+    const spanY = isFg ? 15 : isMid ? 22 : 44;
     snowPositions[i * 3] = (seededRandom(i * 11 + 8101) - 0.5) * spanXZ;
     snowPositions[i * 3 + 1] = seededRandom(i * 11 + 8102) * spanY;
     snowPositions[i * 3 + 2] = (seededRandom(i * 11 + 8103) - 0.5) * spanXZ;
-    // Buoyant goose-feather snow drift
+    // Buoyant goose-feather snow drift across near / mid / deep far valley
     snowSpeeds[i] = isFg
-      ? 0.72 + seededRandom(i * 11 + 8104) * 0.58
+      ? 0.72 + seededRandom(i * 11 + 8104) * 0.56
       : isMid
         ? 0.90 + seededRandom(i * 11 + 8104) * 0.68
-        : 1.00 + seededRandom(i * 11 + 8104) * 0.78;
-    // Two sizes smaller than initial 29px version: delicate 7-13.5px hexagonal goose-feather flakes
+        : 1.05 + seededRandom(i * 11 + 8104) * 0.85;
+    // True 3-tier depth scale: crisp fg hexagonal flakes -> mid flakes -> dense distant valley flurries
     snowSizes[i] = isFg
       ? 5.6 + seededRandom(i * 11 + 8105) * 4.8
       : isMid
-        ? 3.0 + seededRandom(i * 11 + 8105) * 2.8
-        : 1.6 + seededRandom(i * 11 + 8105) * 1.7;
+        ? 3.3 + seededRandom(i * 11 + 8105) * 3.0
+        : 2.2 + seededRandom(i * 11 + 8105) * 2.4;
     snowPhases[i] = seededRandom(i * 11 + 8106) * Math.PI * 2;
     // Gentle, calm sway amplitude — serene alpine breeze without busy zig-zagging
     snowDrifts[i] = isFg
       ? 0.42 + seededRandom(i * 11 + 8107) * 0.34
       : isMid
-        ? 0.34 + seededRandom(i * 11 + 8107) * 0.28
-        : 0.25 + seededRandom(i * 11 + 8107) * 0.24;
+        ? 0.38 + seededRandom(i * 11 + 8107) * 0.30
+        : 0.48 + seededRandom(i * 11 + 8107) * 0.42;
     snowSpins[i] = (seededRandom(i * 11 + 8108) - 0.5) * (isFg ? 1.15 : 0.85);
     const tileIdx = isFg
       ? Math.floor(seededRandom(i * 11 + 8109) * 3)
       : isMid
         ? Math.floor(seededRandom(i * 11 + 8109) * 4)
-        : 3;
+        : seededRandom(i * 11 + 8109) < 0.72
+          ? 3
+          : Math.floor(seededRandom(i * 11 + 8113) * 3);
     snowTiles[i * 2] = (tileIdx % 2) * 0.5;
     snowTiles[i * 2 + 1] = Math.floor(tileIdx / 2) * 0.5;
     snowLayers[i] = isFg ? 1.0 : isMid ? 0.5 : 0.0;
@@ -5299,16 +5301,19 @@ function createWeatherPrecipitationSystem() {
       varying float vLayer;
 
       void main() {
-        float spanXZ = mix(44.0, 20.0, aLayer);
-        float spanY = mix(24.0, 15.0, aLayer);
+        // 3 distinct depth volumes: far valley (92m) -> mid camp (38m) -> near fg (20m)
+        float isNear = smoothstep(0.6, 0.9, aLayer);
+        float isMid = smoothstep(0.2, 0.45, aLayer) * (1.0 - isNear);
+        float spanXZ = 92.0 * (1.0 - isMid - isNear) + 38.0 * isMid + 20.0 * isNear;
+        float spanY = 44.0 * (1.0 - isMid - isNear) + 22.0 * isMid + 15.0 * isNear;
         float halfXZ = spanXZ * 0.5;
-        float baseY = uCenter.y - mix(5.8, 3.8, aLayer);
+        float baseY = uCenter.y - (7.5 * (1.0 - isMid - isNear) + 5.2 * isMid + 3.8 * isNear);
 
         // Serene highland breeze slant + gentle narrow sway
-        float windX = mix(1.18, 0.96, aLayer);
+        float windX = mix(1.42, 0.96, aLayer);
         float gustSurge = sin(uTime * 0.32) * 0.24;
         float wx = mod(position.x - uTime * windX - gustSurge - uCenter.x + halfXZ, spanXZ) - halfXZ + uCenter.x;
-        float wz = mod(position.z + uTime * 0.22 - uCenter.z + halfXZ, spanXZ) - halfXZ + uCenter.z;
+        float wz = mod(position.z + uTime * 0.24 - uCenter.z + halfXZ, spanXZ) - halfXZ + uCenter.z;
         float wy = mod(position.y - uTime * aSpeed - baseY, spanY) + baseY;
 
         wx += (sin(uTime * 0.78 + aPhase) + 0.25 * sin(uTime * 1.45 + aPhase * 1.9)) * aDrift;
@@ -5319,20 +5324,28 @@ function createWeatherPrecipitationSystem() {
         float dist = length(mvPosition.xyz);
 
         float relY = (wy - baseY) / spanY;
-        float edgeY = smoothstep(0.0, 0.14, relY) * (1.0 - smoothstep(0.86, 1.0, relY));
-        float nearFade = smoothstep(2.0, 4.4, dist);
-        float farFade = 1.0 - smoothstep(mix(18.0, 9.5, aLayer), mix(28.0, 14.5, aLayer), dist);
+        float edgeY = smoothstep(0.0, 0.12, relY) * (1.0 - smoothstep(0.86, 1.0, relY));
 
-        // Gentle crystalline shimmer as goose-feather flakes drift serenely
-        float shimmer = 0.88 + 0.12 * sin(uTime * 1.7 + aPhase * 2.3);
+        // Each tier covers its own depth band seamlessly all the way out to 72m in front of the peaks
+        float nearIn = 14.0 * (1.0 - isMid - isNear) + 5.0 * isMid + 2.0 * isNear;
+        float nearOut = 22.0 * (1.0 - isMid - isNear) + 8.5 * isMid + 4.4 * isNear;
+        float farIn = 46.0 * (1.0 - isMid - isNear) + 19.0 * isMid + 9.5 * isNear;
+        float farOut = 74.0 * (1.0 - isMid - isNear) + 29.0 * isMid + 14.5 * isNear;
+        float nearFade = smoothstep(nearIn, nearOut, dist);
+        float farFade = 1.0 - smoothstep(farIn, farOut, dist);
+
+        // Steady non-twinkling far snow (never looks like stars); ultra-subtle gleam on near flakes
+        float shimmer = mix(0.97, 0.90 + 0.10 * sin(uTime * 1.5 + aPhase * 2.3), isNear);
         vAlpha = edgeY * nearFade * farFade * shimmer;
         vAngle = aPhase + uTime * aSpin + sin(uTime * 0.8 + aPhase) * 0.14;
         vTile = aTile;
         vLayer = aLayer;
 
-        float scaleDist = mix(82.0, 56.0, aLayer) / max(2.1, -mvPosition.z);
-        float maxPt = mix(5.0, 13.5, aLayer);
-        gl_PointSize = clamp(aSize * scaleDist, 1.8, maxPt) * uPixelRatio;
+        float scaleFactor = 115.0 * (1.0 - isMid - isNear) + 74.0 * isMid + 56.0 * isNear;
+        float scaleDist = scaleFactor / max(2.1, -mvPosition.z);
+        float minPt = 1.7 * (1.0 - isMid - isNear) + 2.2 * isMid + 2.8 * isNear;
+        float maxPt = 4.5 * (1.0 - isMid - isNear) + 8.2 * isMid + 13.5 * isNear;
+        gl_PointSize = clamp(aSize * scaleDist, minPt, maxPt) * uPixelRatio;
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -5360,8 +5373,12 @@ function createWeatherPrecipitationSystem() {
         vec4 tex = texture2D(uAtlas, atlasUv);
         if (tex.a < 0.02) discard;
 
-        vec3 snowCol = mix(vec3(0.93, 0.97, 1.0), vec3(0.995, 0.998, 1.0), uDaylight);
-        float layerGain = mix(0.76, 0.95, vLayer);
+        // Subtle atmospheric perspective: distant flakes slightly cooler/softer than crisp near flakes
+        vec3 nearCol = mix(vec3(0.93, 0.97, 1.0), vec3(0.995, 0.998, 1.0), uDaylight);
+        vec3 farCol = mix(vec3(0.76, 0.84, 0.94), vec3(0.91, 0.95, 0.99), uDaylight);
+        vec3 snowCol = mix(farCol, nearCol, smoothstep(0.0, 0.8, vLayer));
+
+        float layerGain = mix(0.62, 0.94, vLayer);
         float alpha = tex.a * vAlpha * uStrength * layerGain * mix(0.84, 0.96, uDaylight);
         if (alpha < 0.006) discard;
         gl_FragColor = vec4(snowCol, alpha);
@@ -8252,7 +8269,9 @@ function updateAtmosphere(now, force = false) {
     (stormy ? 0 : 1) *
     (1 - cloud * 0.58);
   const cloudSoftening = Math.pow(Math.max(0, 1 - cloud), 1.2);
+  const cloudClear = 1 - smoothstep(0.32, 0.9, cloud);
   const moonVisible =
+    !stormy &&
     altitude < -0.015 &&
     moonPosition.altitude > 0.015 &&
     moonIllumination.fraction > 0.01;
@@ -8261,7 +8280,9 @@ function updateAtmosphere(now, force = false) {
       moonIllumination.fraction *
       (1 - cloud * 0.78)
     : 0;
-  const starVisibility = night * (1 - cloud * 0.88) * (1 - moonStrength * 0.2);
+  const starVisibility = stormy
+    ? 0
+    : night * cloudClear * (1 - moonStrength * 0.2);
 
   if (stormy) {
     tempColorA.copy(SKY_TOP_RAIN_NIGHT).lerp(SKY_TOP_RAIN_DAY, daylight);
