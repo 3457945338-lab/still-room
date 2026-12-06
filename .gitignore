@@ -1,0 +1,22 @@
+# Dependencies & runtime
+node_modules/
+.env
+.env.*
+!.env.example
+logs/
+*.log
+work/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+
+# Internal handoff notes, local drafts, marketing exports, & archived audio backups (never publish)
+HANDOFF_*.md
+_backup_ai_audio/
+docs/lyrics-*.md
+share-assets/
+
+# Retired unused ambience files (live app uses synthesized alpine-wind-v2.mp3)
+public/audio/ambience/alpine-wind.mp3
+public/audio/ambience/alpine-rain.mp3

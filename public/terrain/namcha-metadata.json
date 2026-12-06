@@ -1,0 +1,40 @@
+{
+  "name": "Namcha Barwa / terrarium DEM",
+  "source": "AWS Terrain Tiles (Terrarium encoding)",
+  "zoom": 13,
+  "tileRange": {
+    "x0": 6250,
+    "x1": 6262,
+    "y0": 3386,
+    "y1": 3398
+  },
+  "bounds": {
+    "north": 29.764377375163114,
+    "south": 29.26723286520087,
+    "west": 94.658203125,
+    "east": 95.2294921875
+  },
+  "terrainBounds": {
+    "north": 29.764377375163114,
+    "south": 29.26723286520087,
+    "west": 94.658203125,
+    "east": 95.2294921875
+  },
+  "rows": 1600,
+  "cols": 1600,
+  "heightMin": 627.0025024414062,
+  "heightMax": 7321.70458984375,
+  "sampleSpacingMeters": 19.11,
+  "peak": {
+    "lat": 29.6387699,
+    "lon": 95.0655011,
+    "height": 7321.7,
+    "officialHeight": 7782
+  },
+  "camera": {
+    "lat": 29.55,
+    "lon": 94.78,
+    "elevation": 3500,
+    "label": "open reference-side meadow"
+  }
+}

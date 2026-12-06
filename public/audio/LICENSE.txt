@@ -1,0 +1,43 @@
+Still Room · 南迦巴瓦 音频版权与来源清单（全部合规可商用 / Public Domain / CC0 / MIT）
+
+一、内置 6 首真乐器实录古典名曲（Public Domain / CC0 1.0，零版权风险，统一响度至 -16 LUFS，128kbps 立体声 MP3）：
+1. 01-debussy-clair-de-lune.mp3
+   - 曲目：Claude Debussy — Clair de Lune (Suite bergamasque)
+   - 演奏：Laurens Goedhart (2011)
+   - 协议：Public Domain
+   - 来源：Wikimedia Commons (File:Clair de lune (Claude Debussy) Suite bergamasque.ogg)
+
+2. 02-satie-gymnopedie-1.mp3
+   - 曲目：Erik Satie — Gymnopédie No. 1 (Lent et douloureux)
+   - 演奏：Robin Alciatore (Musopen)
+   - 协议：Public Domain
+   - 来源：Wikimedia Commons (File:Erik Satie - gymnopedies - la 1 ere. lent et douloureux.ogg)
+
+3. 03-chopin-nocturne-op9-no2.mp3
+   - 曲目：Frédéric Chopin — Nocturne in E-flat Major, Op. 9 No. 2
+   - 演奏：Frank Lévy
+   - 协议：Public Domain
+   - 来源：Wikimedia Commons (File:Chopin - Nocturne No. 2 in E-flat major, Op. 9 No. 2 (Frank Levy).flac)
+
+4. 04-bach-cello-suite-1-prelude.mp3
+   - 曲目：J.S. Bach — Cello Suite No. 1 in G Major, BWV 1007: I. Prélude
+   - 演奏：Chris (Fopseh)
+   - 协议：CC0 1.0 Universal Public Domain Dedication
+   - 来源：Wikimedia Commons (File:Bach Cello Suite 1 Prelude (BWV 1007) Played by Chris.ogg)
+
+5. 05-satie-gnossienne-1.mp3
+   - 曲目：Erik Satie — Gnossienne No. 1
+   - 演奏：La Pianista
+   - 协议：Public Domain
+   - 来源：Wikimedia Commons (File:Satie - Gnossienne 1.ogg)
+
+6. 06-beethoven-moonlight-1.mp3
+   - 曲目：Ludwig van Beethoven — Piano Sonata No. 14 "Moonlight", Op. 27 No. 2: I. Adagio sostenuto
+   - 演奏：Paul Pitman (Musopen)
+   - 协议：Public Domain
+   - 来源：Wikimedia Commons (File:Ludwig van Beethoven - sonata no. 14 in c sharp minor 'moonlight', op. 27 no. 2 - i. adagio sostenuto.ogg)
+
+二、高原山谷呼吸风声（Seamless Loop，位于 public/audio/ambience/）：
+1. ambience/alpine-wind-v2.mp3
+   - 来源：Still Room 项目自研合成（250–850 Hz 柔和山谷气流，无高频底噪，无缝循环）
+   - 协议：MIT / CC0 1.0

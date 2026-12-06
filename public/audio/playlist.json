@@ -1,0 +1,96 @@
+{
+  "name": "南迦巴瓦 · 山间经典与风声",
+  "nameEn": "Namcha Barwa · Acoustic Classics & Alpine Wind",
+  "tracks": [
+    {
+      "id": "debussy-clair-de-lune",
+      "title": "月光",
+      "titleEn": "Clair de Lune",
+      "artist": "德彪西 · 钢琴实录 (Public Domain)",
+      "artistEn": "Debussy · Solo Piano (Public Domain)",
+      "url": "/audio/01-debussy-clair-de-lune.mp3",
+      "duration": 303.2,
+      "license": "Public Domain"
+    },
+    {
+      "id": "satie-gymnopedie-1",
+      "title": "吉诺佩蒂第一号",
+      "titleEn": "Gymnopédie No. 1",
+      "artist": "萨蒂 · 钢琴实录 (Public Domain)",
+      "artistEn": "Satie · Solo Piano (Public Domain)",
+      "url": "/audio/02-satie-gymnopedie-1.mp3",
+      "duration": 181.7,
+      "license": "Public Domain"
+    },
+    {
+      "id": "bach-cello-suite-1",
+      "title": "大提琴前奏曲",
+      "titleEn": "Cello Suite No. 1",
+      "artist": "巴赫 · 无伴奏大提琴 (CC0)",
+      "artistEn": "Bach · Solo Cello (CC0)",
+      "url": "/audio/04-bach-cello-suite-1-prelude.mp3",
+      "duration": 154.7,
+      "license": "CC0 1.0 Public Domain"
+    },
+    {
+      "id": "chopin-nocturne-op9-no2",
+      "title": "降E大调夜曲",
+      "titleEn": "Nocturne Op. 9",
+      "artist": "肖邦 · 钢琴实录 (Public Domain)",
+      "artistEn": "Chopin · Solo Piano (Public Domain)",
+      "url": "/audio/03-chopin-nocturne-op9-no2.mp3",
+      "duration": 270.7,
+      "license": "Public Domain"
+    },
+    {
+      "id": "satie-gnossienne-1",
+      "title": "玄秘曲第一号",
+      "titleEn": "Gnossienne No. 1",
+      "artist": "萨蒂 · 钢琴实录 (Public Domain)",
+      "artistEn": "Satie · Solo Piano (Public Domain)",
+      "url": "/audio/05-satie-gnossienne-1.mp3",
+      "duration": 218.0,
+      "license": "Public Domain"
+    },
+    {
+      "id": "beethoven-moonlight-1",
+      "title": "月光奏鸣曲",
+      "titleEn": "Moonlight Sonata",
+      "artist": "贝多芬 · 钢琴实录 (Public Domain)",
+      "artistEn": "Beethoven · Solo Piano (Public Domain)",
+      "url": "/audio/06-beethoven-moonlight-1.mp3",
+      "duration": 331.6,
+      "license": "Public Domain"
+    }
+  ],
+  "externalPlaylists": [
+    {
+      "id": "netease",
+      "labelZh": "网易云音乐 · 治愈民谣",
+      "labelEn": "NetEase Cloud Music",
+      "lang": "zh",
+      "url": "https://music.163.com/#/discover/playlist/?cat=%E6%B0%91%E8%B0%A3"
+    },
+    {
+      "id": "qqmusic",
+      "labelZh": "QQ 音乐 · 华语经典",
+      "labelEn": "QQ Music",
+      "lang": "zh",
+      "url": "https://y.qq.com/n/ryqq/category"
+    },
+    {
+      "id": "spotify",
+      "labelZh": "Spotify · 静心原声",
+      "labelEn": "Spotify · Acoustic Calm",
+      "lang": "all",
+      "url": "https://open.spotify.com/search/peaceful%20acoustic%20mountain/playlists"
+    },
+    {
+      "id": "youtube",
+      "labelZh": "YouTube · Lofi 电台",
+      "labelEn": "YouTube · Lofi & Calm",
+      "lang": "en",
+      "url": "https://www.youtube.com/results?search_query=peaceful+mountain+acoustic+lofi"
+    }
+  ]
+}

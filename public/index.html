@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#111927" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="南迦巴瓦" />
+    <meta
+      name="description"
+      content="今晚不想回消息的时候，去南迦巴瓦山前坐五分钟。Still Room — A free 3D alpine sanctuary facing Mount Namcha Barwa with live Tibetan sky, acoustic classics, alpine wind, and quiet co-presence."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Still Room · 远望南迦巴瓦" />
+    <meta
+      property="og:description"
+      content="今晚不想回消息的时候，去南迦巴瓦山前坐五分钟。实时林芝天光、高原风声、真乐器名曲、免注册即刻入山。"
+    />
+    <meta property="og:url" content="https://stillbarwa.com/" />
+    <meta property="og:image" content="https://stillbarwa.com/icons/og-cover.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <title>Still Room · 远望南迦巴瓦</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23101a26'/%3E%3Cpath d='M8 50 L28 18 L39 34 L46 25 L58 50 Z' fill='%23dce6f2'/%3E%3Cpath d='M28 18 L35 28 L29 31 L25 27 Z' fill='%23f6c98e'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/styles.css?v=20261206d" />
+  </head>
+  <body>
+    <main id="stage" data-i18n-aria="stageAria" aria-label="南迦巴瓦三维远景观赏场景">
+      <canvas id="world"></canvas>
+      <div id="vignette" aria-hidden="true"></div>
+      <div id="grain" aria-hidden="true"></div>
+      <div id="rain" class="weather-rain" aria-hidden="true"></div>
+
+      <div class="top-pills">
+        <button
+          id="langToggle"
+          class="lang-toggle"
+          type="button"
+          data-i18n="langToggleText"
+          data-i18n-title="langToggleTitle"
+          title="Switch to English"
+        >
+          EN
+        </button>
+        <button
+          id="leaveButton"
+          class="leave-btn"
+          type="button"
+          hidden
+          data-i18n="leaveBtn"
+          data-i18n-title="leaveBtnTitle"
+          title="离开山前并返回首页更换身影"
+        >
+          离开
+        </button>
+      </div>
+
+      <div id="webviewBanner" class="webview-banner" role="status" hidden>
+        <span data-i18n="webviewHint">为了听见风声且更流畅，建议点右上角 ··· 选择「在浏览器打开」</span>
+        <button id="webviewBannerClose" type="button" data-i18n-aria="webviewDismiss" aria-label="关闭提示">×</button>
+      </div>
+
+      <section id="entryScreen" class="entry-screen" aria-labelledby="entryTitle">
+        <div class="entry-copy registration-copy">
+          <p class="entry-kicker" data-i18n="entryKicker">南迦巴瓦 · 静默共在</p>
+          <h2 id="entryTitle" data-i18n="entryTitle">入山</h2>
+          <p data-i18n="entrySubtitle">留个名字选个身影，或直接入山坐五分钟。</p>
+          <form class="registration-form" id="registrationForm">
+            <label for="registrationName" data-i18n="entryNameLabel">你的昵称</label>
+            <div class="registration-row">
+              <input
+                id="registrationName"
+                type="text"
+                maxlength="20"
+                autocomplete="nickname"
+                data-i18n-placeholder="entryNamePlaceholder"
+                placeholder="例如：山风"
+              />
+              <button id="registerButton" type="submit" data-i18n="entryContinue">选择身影</button>
+            </div>
+          </form>
+          <div class="quick-enter-wrap">
+            <span class="quick-enter-divider" data-i18n="quickEnterDivider">或免去选择</span>
+            <button id="quickEnterButton" class="quick-enter-btn" type="button" data-i18n="quickEnterBtn">
+              一键直接入山
+            </button>
+          </div>
+          <small data-i18n="entryFootnote">免注册、不留聊天记录，只在此刻山前相见。</small>
+        </div>
+      </section>
+
+      <section id="characterScreen" class="character-screen" aria-labelledby="characterTitle" hidden>
+        <div class="character-copy">
+          <p class="entry-kicker" data-i18n="charKicker">选择你的山前身影</p>
+          <h2 id="characterTitle" data-i18n="charTitle">择影</h2>
+          <p data-i18n="charSubtitle">三男三女，先选一个。进入后仍可切换第一视角或人物视角。</p>
+        </div>
+        <div class="character-main">
+          <div class="character-stage">
+            <canvas id="characterPreviewCanvas" aria-label="3D character preview"></canvas>
+            <p id="characterPreviewLabel" data-i18n="charPreviewPlaceholder">选择下方人物</p>
+          </div>
+          <div class="character-grid" id="characterGrid" role="radiogroup" aria-label="Character figures"></div>
+        </div>
+        <div class="character-actions">
+          <button id="backToRegistration" class="character-back" type="button" data-i18n="charBack">修改昵称</button>
+          <button id="enterButton" class="character-enter" type="button" disabled data-i18n="charLoading">山体加载中…</button>
+        </div>
+      </section>
+
+      <header class="topbar">
+        <div>
+          <p class="eyebrow" data-i18n="topbarEyebrow">STILL ROOM · NAMCHA BARWA</p>
+          <h1 data-i18n="topbarTitle">南迦巴瓦 · 远望</h1>
+        </div>
+        <div class="conditions" aria-live="polite">
+          <strong id="clock">--:--</strong>
+          <span id="weather" data-i18n="weatherLoading">正在读取当地天气</span>
+        </div>
+      </header>
+
+      <div id="demoBadge" class="demo-badge" hidden data-i18n="demoBadgeDefault">演示，不是当前真实天气</div>
+
+      <button id="sitPromptButton" class="sit-prompt" type="button" hidden>
+        <span class="sit-key">E</span>
+        <span data-i18n="sitPromptShort">坐下看山</span>
+      </button>
+
+      <button id="audioVisualizerWrap" class="audio-visualizer" type="button" data-i18n-aria="musicBtnOpenAria" data-i18n-title="musicBtnOpenAria" aria-label="打开音乐面板" title="打开音乐面板">
+        <canvas id="audioVisualizer" width="260" height="34" aria-hidden="true"></canvas>
+      </button>
+
+      <div class="look-hint" id="lookHint">
+        <span id="controlHint" data-i18n="hintLookWalk">拖动或方向键环顾 · W A S D 或点草地行走</span>
+        <i></i>
+        <button id="hintSitBtn" class="hint-btn" type="button" data-i18n="hintSit">E 坐下</button>
+        <i></i>
+        <button id="viewHint" class="hint-btn" type="button" data-i18n="hintViewPerson">V 人物视角</button>
+        <i></i>
+        <button id="hintChatBtn" class="hint-btn" type="button" data-i18n="hintChat">T 聊天</button>
+        <i></i>
+        <button id="hintMusicBtn" class="hint-btn" type="button" data-i18n="hintMusic">M 山间音乐</button>
+      </div>
+
+      <aside class="people-panel" id="peoplePanel" data-i18n-aria="peopleHeading" aria-label="在场的人" hidden>
+        <button id="peopleToggle" class="people-head" type="button" aria-expanded="true" data-i18n-title="peopleCollapse" title="点击收起在场名单">
+          <span data-i18n="peopleHeading">在场的人</span>
+          <span class="people-head-right">
+            <strong id="peopleCount">1 人</strong>
+            <span class="people-caret" aria-hidden="true">▾</span>
+          </span>
+        </button>
+        <div class="people-list" id="peopleList"></div>
+      </aside>
+
+      <section class="talk" id="talk" data-i18n-aria="chatButton" aria-label="轻声聊天">
+        <button id="talkToggle" type="button" aria-expanded="false">
+          <span class="talk-dot"></span>
+          <span data-i18n="chatButton">轻声聊天</span>
+        </button>
+        <div class="talk-panel" id="talkPanel" hidden>
+          <div class="talk-head">
+            <span id="presence">1 人在此</span>
+            <div class="talk-head-right">
+              <span id="connection" data-i18n="chatConnecting">正在连接</span>
+              <button id="talkClose" class="talk-close" type="button" data-i18n-aria="chatClose" data-i18n-title="chatClose" aria-label="收起聊天框" title="收起聊天框">×</button>
+            </div>
+          </div>
+          <div class="chat-target-bar" id="chatTargetBar"></div>
+          <p class="chat-with" id="chatWith" data-i18n="chatWithAllPreset">选一句轻声发给所有人 · 点名字可 @某人</p>
+          <div class="messages" id="messages" aria-live="polite"></div>
+          <div class="chat-presets" id="chatPresets"></div>
+          <p class="chat-preset-note" id="chatPresetNote" data-i18n="chatPresetNote">公开山前仅留温柔短语，保持静谧；加 ?room=暗号 可开私密自由聊天房</p>
+          <div class="talk-input-wrap" id="talkInputWrap" hidden>
+            <div class="mention-menu" id="mentionMenu" role="listbox" hidden></div>
+            <form id="talkForm">
+              <input id="talkInput" maxlength="280" autocomplete="off" data-i18n-placeholder="chatInputAll" placeholder="打 @ 可点名某人，大家都能看到" />
+              <button type="submit" data-i18n="chatSend">送出</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <aside class="music-panel" id="musicPanel" data-i18n-aria="musicBtnOpenAria" aria-label="打开音乐面板" hidden>
+        <div class="music-head">
+          <div class="music-tabs" role="tablist">
+            <button id="musicTabCurated" class="music-tab is-active" type="button" role="tab" aria-selected="true" data-i18n="musicTabCurated">山间歌单</button>
+            <button id="musicTabLocal" class="music-tab" type="button" role="tab" aria-selected="false" data-i18n="musicTabLocal">本地音乐</button>
+          </div>
+          <button id="musicClose" class="music-close" type="button" data-i18n-aria="musicClose" aria-label="收起音乐面板">×</button>
+        </div>
+
+        <div class="music-now">
+          <div class="music-now-meta">
+            <strong id="musicTrackTitle">月光</strong>
+            <span id="musicTrackArtist" data-i18n="musicTabCurated">山间歌单</span>
+          </div>
+          <div class="music-progress-row">
+            <span id="musicCurrentTime">0:00</span>
+            <input id="musicSeek" type="range" min="0" max="1000" value="0" aria-label="Playback progress" />
+            <span id="musicDuration">0:00</span>
+          </div>
+          <div class="music-controls">
+            <button id="musicModeBtn" class="music-ctrl-subtle" type="button" data-i18n="musicModeList">列表循环</button>
+            <div class="music-transport">
+              <button id="musicPrevBtn" class="music-icon-btn" type="button" data-i18n-aria="musicPrev" aria-label="上一首">‹</button>
+              <button id="musicPlayBtn" class="music-play-btn" type="button" data-i18n="musicPlay">播放</button>
+              <button id="musicNextBtn" class="music-icon-btn" type="button" data-i18n-aria="musicNext" aria-label="下一首">›</button>
+            </div>
+            <label class="music-volume">
+              <span data-i18n="musicVolLabel">音</span>
+              <input id="musicVolume" type="range" min="0" max="100" value="42" aria-label="Volume" />
+            </label>
+          </div>
+          <div class="ambience-row">
+            <button id="ambienceToggle" class="ambience-toggle" type="button" aria-pressed="true">
+              <span class="ambience-dot"></span>
+              <span id="ambienceLabel" data-i18n="ambienceWindOn">高原风声 · 开</span>
+            </button>
+            <label class="ambience-volume">
+              <span data-i18n="ambienceVolLabel">风</span>
+              <input id="ambienceVolume" type="range" min="0" max="100" value="55" aria-label="Alpine wind volume" />
+            </label>
+          </div>
+        </div>
+
+        <div id="musicCuratedPane" class="music-pane">
+          <div id="musicCuratedList" class="music-list" role="listbox"></div>
+          <div class="music-external-card" id="musicExternalCard">
+            <p class="music-external-title" data-i18n="musicExternalTitle">想听华语热歌原唱？点开你的音乐软件，配着高原风声一起听</p>
+            <div class="music-external-links" id="musicExternalLinks"></div>
+          </div>
+          <p class="music-tip" data-i18n="musicCuratedTip">真乐器实录公版名曲 + 实录高原风声（零版权风险）· 也支持拖入本地 MP3/FLAC/WAV</p>
+        </div>
+
+        <div id="musicLocalPane" class="music-pane" hidden>
+          <div class="music-local-drop" id="musicLocalDrop">
+            <input id="musicLocalInput" type="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.aac" multiple hidden />
+            <button id="musicPickLocalBtn" class="music-pick-btn" type="button" data-i18n="musicPickLocal">选择本地音乐</button>
+            <button id="musicClearLocalBtn" class="music-clear-btn" type="button" hidden data-i18n="musicClearLocal">清空</button>
+            <span data-i18n="musicDropHint">支持多选或直接拖拽音频文件到面板内</span>
+          </div>
+          <div id="musicLocalList" class="music-list" role="listbox"></div>
+          <p class="music-tip" data-i18n="musicLocalTip">仅在你的浏览器本地播放，不上传服务器 · 点上方可随时切回山间歌单</p>
+        </div>
+      </aside>
+
+      <div class="share-modal-backdrop" id="shareModal" hidden>
+        <div class="share-modal" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
+          <div class="share-modal-head">
+            <strong id="shareModalTitle" data-i18n="shareTitle">扫码直达 · 免输网址</strong>
+            <button id="shareCloseBtn" class="talk-close" type="button" data-i18n-aria="shareClose" aria-label="关闭">×</button>
+          </div>
+          <p class="share-modal-sub" data-i18n="shareSubtitle">微信 / 手机相机扫码，1 秒到南迦巴瓦山前</p>
+          <div class="share-qr-box">
+            <img id="shareQrImg" width="176" height="176" alt="Still Room QR Code" />
+            <code id="shareUrlText" class="share-url-text">stillbarwa.com</code>
+            <span id="shareQrLongPressHint" class="share-qr-hint" hidden data-i18n="shareQrLongPress">长按上方二维码也可直接存相册 / 发给好友</span>
+          </div>
+          <div class="share-actions-grid">
+            <button id="shareCopyBtn" class="share-action-btn is-primary" type="button" data-i18n="shareCopy">复制链接</button>
+            <button id="shareDownloadQrBtn" class="share-action-btn" type="button" data-i18n="shareSaveQr">下载二维码图</button>
+            <button id="sharePrivateRoomBtn" class="share-action-btn" type="button" data-i18n="sharePrivateRoom">开私密同行房</button>
+            <button id="pwaInstallBtn" class="share-action-btn is-accent" type="button" hidden data-i18n="pwaInstallBtn">添加到手机桌面</button>
+          </div>
+          <p class="share-pwa-tip" id="sharePwaTip" data-i18n="sharePwaTip">放到手机桌面：点屏幕底部「···」→「共享」→ 往下滑选「添加到主屏幕」</p>
+          <label class="share-qr-option">
+            <input id="postcardQrCheckbox" type="checkbox" />
+            <span data-i18n="postcardQrToggle">保存「明信片」时右下角附带二维码（发朋友圈/微信群推荐，小红书建议不勾）</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="image-save-backdrop" id="imageSaveModal" hidden>
+        <div class="image-save-sheet" role="dialog" aria-modal="true" aria-labelledby="imageSaveTitle">
+          <div class="share-modal-head">
+            <strong id="imageSaveTitle" data-i18n="imageSaveQrTitle">二维码海报已生成</strong>
+            <button id="imageSaveCloseBtn" class="talk-close" type="button" data-i18n-aria="shareClose" aria-label="关闭">×</button>
+          </div>
+          <p class="image-save-tip" id="imageSaveTip" data-i18n="imageSaveTip">长按下方图片 → 点「存储到“照片”」就会存进手机相册</p>
+          <div class="image-save-frame">
+            <img id="imageSavePreview" alt="Generated image preview" />
+          </div>
+          <div class="image-save-actions">
+            <button id="imageSaveNativeShareBtn" class="share-action-btn is-primary" type="button" hidden data-i18n="imageSaveNativeShare">系统分享 / 存相册</button>
+            <button id="imageSaveDoneBtn" class="share-action-btn" type="button" data-i18n="imageSaveBack">返回</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="scene-actions">
+        <button id="shareButton" class="share-btn" type="button" data-i18n="shareBtn" data-i18n-title="shareBtnTitle" title="手机扫码免输网址 / 添加到桌面">扫码分享</button>
+        <button id="postcardButton" class="postcard" type="button" data-i18n="postcardBtn" data-i18n-title="postcardTitle" title="保存一张不含按钮的山前明信片">明信片</button>
+        <button id="viewButton" class="view" type="button" aria-pressed="true" data-i18n="viewPerson">人物视角</button>
+        <button id="musicButton" class="music" type="button" aria-pressed="true" aria-expanded="false" data-i18n="musicBtnDefaultOn">音乐 · 开</button>
+        <button id="postureButton" class="posture" type="button" aria-pressed="false" hidden data-i18n="postureSit">坐下观赏</button>
+      </div>
+      <p class="footnote" data-i18n="footnote">南迦巴瓦真实高程地形 · 实时林芝天光</p>
+    </main>
+    <script src="/vendor/suncalc.js"></script>
+    <script src="/vendor/qrcode.js"></script>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/vendor/three.module.js"
+        }
+      }
+    </script>
+    <script type="module" src="/app.js?v=20261206d"></script>
+  </body>
+</html>
