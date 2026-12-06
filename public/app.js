@@ -4290,15 +4290,15 @@ const SKY_TOP_DAY = new THREE.Color(0x5f90c7);
 const SKY_HORIZON_DAY = new THREE.Color(0xdbe9f4);
 const SKY_TOP_GOLD = new THREE.Color(0x102a52);
 const SKY_HORIZON_GOLD = new THREE.Color(0x1f4168);
-const SKY_TOP_NIGHT = new THREE.Color(0x030712);
-const SKY_HORIZON_NIGHT = new THREE.Color(0x101c34);
+const SKY_TOP_NIGHT = new THREE.Color(0x01030a);
+const SKY_HORIZON_NIGHT = new THREE.Color(0x060f22);
 const SKY_TOP_RAIN_DAY = new THREE.Color(0x6f8496);
 const SKY_HORIZON_RAIN_DAY = new THREE.Color(0xc2cdd5);
 const SKY_TOP_RAIN_NIGHT = new THREE.Color(0x04080d);
 const SKY_HORIZON_RAIN_NIGHT = new THREE.Color(0x101820);
 const FOG_DAY = new THREE.Color(0x9cb3c9);
 const FOG_GOLD = new THREE.Color(0x263a4d);
-const FOG_NIGHT = new THREE.Color(0x111a2b);
+const FOG_NIGHT = new THREE.Color(0x091326);
 const FOG_RAIN_DAY = new THREE.Color(0x99a8b3);
 const FOG_RAIN_NIGHT = new THREE.Color(0x0b1118);
 
@@ -4680,33 +4680,47 @@ const skyMaterial = new THREE.ShaderMaterial({
       return sum;
     }
 
-    vec3 starLayer3D(vec3 dir, float scale, float threshold, float radius, float timeSec, float twinkleBoost) {
+    vec3 starLayer3D(vec3 dir, float scale, float threshold, float radius, float timeSec, float twinkleBoost, float sparkleAmt) {
       vec3 p = dir * scale;
       vec3 id = floor(p);
       vec3 f = fract(p) - 0.5;
       vec3 r = hash33(id);
       if (r.x < threshold) return vec3(0.0);
-      vec3 offset = (r - 0.5) * 0.54;
-      float d = length(f - offset);
-      float core = 1.0 - smoothstep(radius * 0.1, radius, d);
-      float halo = (1.0 - smoothstep(0.0, radius * 2.4, d)) * 0.24;
-      float brightness = mix(0.45, 1.0, fract(r.x * 37.3));
-      float twinkleSpeed = 1.15 + r.y * 2.85;
-      float twinkle = mix(1.0, 0.6 + 0.4 * sin(timeSec * twinkleSpeed + r.z * 62.8318), twinkleBoost);
-      // True stellar color temperatures: blue-white (Rigel), diamond-white (Vega), warm gold (Arcturus)
-      vec3 coolStar = vec3(0.72, 0.86, 1.0);
-      vec3 midStar = vec3(0.97, 0.98, 1.0);
-      vec3 warmStar = vec3(1.0, 0.83, 0.64);
-      vec3 starCol = r.y < 0.45
-        ? mix(coolStar, midStar, r.y / 0.45)
-        : mix(midStar, warmStar, (r.y - 0.45) / 0.55);
-      return starCol * (core + halo) * brightness * twinkle;
+      vec3 offset = (r - 0.5) * 0.62;
+      vec3 delta = f - offset;
+      float d = length(delta);
+      // Razor-sharp pinpoint core (Gaussian falloff) + delicate tight glow — no giant blurry blobs
+      float rCore = max(0.006, radius);
+      float core = exp(-(d * d) / (rCore * rCore));
+      float glowHalo = exp(-d / (rCore * 2.15)) * 0.22;
+      // Subtle 4-point optical diffraction glint on only the brightest 1st-magnitude stars
+      float crossGlint = 0.0;
+      if (sparkleAmt > 0.01) {
+        float ax = exp(-abs(delta.x) / (rCore * 0.42)) * exp(-d / (rCore * 4.5));
+        float ay = exp(-abs(delta.y) / (rCore * 0.42)) * exp(-d / (rCore * 4.5));
+        crossGlint = (ax + ay) * 0.22 * sparkleAmt;
+      }
+      float mag = fract(r.x * 73.13);
+      float brightness = mix(0.32, 1.0, mag * mag);
+      float twinkleSpeed = 1.25 + r.y * 3.1;
+      float twinkle = mix(1.0, 0.66 + 0.34 * sin(timeSec * twinkleSpeed + r.z * 62.8318), twinkleBoost);
+      // True stellar color temperatures: sapphire-white (Rigel), diamond-white (Vega), champagne-gold (Arcturus)
+      vec3 coolStar = vec3(0.72, 0.87, 1.0);
+      vec3 midStar = vec3(0.98, 0.99, 1.0);
+      vec3 warmStar = vec3(1.0, 0.84, 0.64);
+      vec3 starCol = r.y < 0.42
+        ? mix(coolStar, midStar, r.y / 0.42)
+        : mix(midStar, warmStar, (r.y - 0.42) / 0.58);
+      return starCol * (core + glowHalo + crossGlint) * brightness * twinkle;
     }
 
     void main() {
       vec3 direction = normalize(vDirection);
       float height = clamp(direction.y * 0.5 + 0.5, 0.0, 1.0);
-      vec3 color = mix(horizonColor, topColor, smoothstep(0.43, 0.94, height));
+      // At night, plunge quickly above the mountain horizon into velvety deep-space obsidian
+      float nightGrad = smoothstep(0.49, 0.66, height);
+      float dayGrad = smoothstep(0.43, 0.94, height);
+      vec3 color = mix(horizonColor, topColor, mix(dayGrad, nightGrad, night));
       float sunDot = max(dot(direction, normalize(sunDirection)), 0.0);
       float moonDot = max(dot(direction, normalize(moonDirection)), 0.0);
       color += sunColor * pow(sunDot, 34.0) * (0.08 + glow * 0.42);
@@ -4731,41 +4745,42 @@ const skyMaterial = new THREE.ShaderMaterial({
         );
         rotDir = normalize(rotDir);
 
-        float horizonFade = smoothstep(0.008, 0.17, direction.y);
-        float archHorizon = smoothstep(0.02, 0.24, direction.y);
+        float horizonFade = smoothstep(0.01, 0.14, direction.y);
+        float archHorizon = smoothstep(0.03, 0.22, direction.y);
 
-        // 1. Himalayan Milky Way Arch sweeping gracefully right across Namcha Barwa's summit
-        float archCurve = 0.23 + 0.12 * cos(rotDir.x * 1.85 + 0.1);
-        float galDist = (rotDir.y - archCurve) + 0.11 * rotDir.x;
-        float frontWeight = smoothstep(-0.25, 0.4, rotDir.z);
-        float bandHalo = exp(-galDist * galDist * 7.2) * (0.48 + 0.52 * frontWeight);
-        float bandCore = exp(-galDist * galDist * 30.0) * (0.4 + 0.6 * frontWeight);
+        // 1. Crisp, restrained Himalayan Milky Way band (deep contrast, never milky gray wash)
+        float archCurve = 0.25 + 0.13 * cos(rotDir.x * 1.85 + 0.12);
+        float galDist = (rotDir.y - archCurve) + 0.12 * rotDir.x;
+        float frontWeight = smoothstep(-0.2, 0.45, rotDir.z);
+        float bandHalo = exp(-galDist * galDist * 24.0) * (0.38 + 0.62 * frontWeight);
+        float bandCore = exp(-galDist * galDist * 88.0) * (0.35 + 0.65 * frontWeight);
 
-        float cloudA = fbm3(rotDir * 4.4 + vec3(0.0, starTime * 0.0018, 0.0));
-        float cloudB = fbm3(rotDir * 10.2 + vec3(cloudA * 1.35, -cloudA * 0.6, 1.8));
-        float riftNoise = fbm3(rotDir * 7.4 + vec3(4.2, -2.3, 3.1));
-        float dustRift = smoothstep(0.45, 0.72, riftNoise) * exp(-galDist * galDist * 115.0);
+        float cloudA = fbm3(rotDir * 5.6 + vec3(0.0, starTime * 0.0014, 0.0));
+        float cloudB = fbm3(rotDir * 13.5 + vec3(cloudA * 1.4, -cloudA * 0.65, 1.8));
+        float riftNoise = fbm3(rotDir * 9.2 + vec3(4.2, -2.3, 3.1));
+        float dustRift = smoothstep(0.42, 0.68, riftNoise) * exp(-galDist * galDist * 165.0);
 
-        // Subtle warm golden-amber galactic core glow arching above the snow ridge
-        float coreBulge = exp(-length(vec2(rotDir.x - 0.12, rotDir.y - 0.24)) * 2.5) * frontWeight;
+        float coreBulge = exp(-length(vec2(rotDir.x - 0.1, rotDir.y - 0.25)) * 3.1) * frontWeight;
 
         vec3 milkyWay =
-          vec3(0.12, 0.2, 0.38) * bandHalo * (0.45 + 0.85 * cloudA) +
-          vec3(0.4, 0.52, 0.76) * bandCore * (0.38 + 0.95 * cloudB) * (1.0 - dustRift * 0.76) +
-          vec3(0.86, 0.66, 0.48) * bandCore * coreBulge * (0.55 + 0.7 * cloudB) * (1.0 - dustRift * 0.62);
+          vec3(0.03, 0.06, 0.14) * bandHalo * (0.35 + 0.85 * cloudA) +
+          vec3(0.18, 0.26, 0.44) * bandCore * (0.3 + 0.95 * cloudB) * (1.0 - dustRift * 0.88) +
+          vec3(0.42, 0.31, 0.22) * bandCore * coreBulge * (0.45 + 0.75 * cloudB) * (1.0 - dustRift * 0.78);
 
-        color += milkyWay * 0.66 * night * archHorizon;
+        color += milkyWay * 0.46 * night * archHorizon;
 
-        // 2. Three-tier 3D starfield with natural stellar color temperatures & atmospheric scintillation
-        float horizonScint = mix(0.95, 0.52, smoothstep(0.05, 0.55, direction.y));
-        vec3 heroStars = starLayer3D(rotDir, 64.0, 0.982, 0.15, starTime, horizonScint);
-        vec3 midStars = starLayer3D(rotDir + vec3(1.7, -0.9, 2.3), 132.0, 0.972, 0.15, starTime * 1.12, horizonScint * 0.82);
-        vec3 dustStars = starLayer3D(rotDir + vec3(-2.4, 3.1, -1.2), 240.0, 0.958, 0.165, starTime * 0.85, 0.35);
+        // 2. Four-tier razor-sharp pinpoint starfield (tiny blazing diamond cores on deep obsidian sky)
+        float horizonScint = mix(0.95, 0.48, smoothstep(0.05, 0.55, direction.y));
+        vec3 heroStars = starLayer3D(rotDir, 118.0, 0.991, 0.048, starTime, horizonScint, 1.0);
+        vec3 brightStars = starLayer3D(rotDir + vec3(1.7, -0.9, 2.3), 215.0, 0.976, 0.052, starTime * 1.12, horizonScint * 0.82, 0.35);
+        vec3 fieldStars = starLayer3D(rotDir + vec3(-2.4, 3.1, -1.2), 380.0, 0.946, 0.062, starTime * 0.9, 0.45, 0.0);
+        vec3 milkyDust = starLayer3D(rotDir + vec3(3.6, 1.4, -2.9), 620.0, 0.875, 0.075, starTime * 0.75, 0.25, 0.0);
 
-        float dustDensity = 0.5 + bandCore * 1.9 + bandHalo * 0.7;
-        color += heroStars * 1.95 * night * horizonFade;
-        color += midStars * 1.15 * night * horizonFade;
-        color += dustStars * 0.62 * dustDensity * night * archHorizon;
+        float dustDensity = 0.34 + bandCore * 2.6 + bandHalo * 1.05;
+        color += heroStars * 7.8 * night * horizonFade;
+        color += brightStars * 4.8 * night * horizonFade;
+        color += fieldStars * 2.6 * night * horizonFade;
+        color += milkyDust * 1.65 * dustDensity * night * archHorizon;
       }
 
       gl_FragColor = vec4(color, 1.0);
@@ -7764,20 +7779,23 @@ function updateAtmosphere(now, force = false) {
   sunLight.color.set(0xfff4e6).lerp(DIRECT_SUN_GOLD_TINT, golden * 0.92);
   sunLight.visible = sunLight.intensity > 0.008;
 
+  const clearNightBoost = rainy ? 0 : night * (1 - cloud * 0.72);
+
   hemisphere.intensity =
-    ((rainy ? 0.5 : 0.78) + daylight * (rainy ? 1.02 : 1.18)) *
+    ((rainy ? 0.5 : 0.84 + clearNightBoost * 0.48) + daylight * (rainy ? 1.02 : 1.12)) *
     (1 - golden * 0.24);
-  nightSkyAmbient.set(rainy ? 0x26323e : 0x4b648f);
+  nightSkyAmbient.set(rainy ? 0x26323e : 0x6f94cf);
   daylightSkyAmbient.set(rainy ? 0xa5b4bf : 0xcfdff0);
   hemisphere.color.copy(nightSkyAmbient).lerp(daylightSkyAmbient, daylight);
-  nightGroundBounce.set(rainy ? 0x151b1f : 0x212c39);
+  nightGroundBounce.set(rainy ? 0x151b1f : 0x2d4059);
   daylightGroundBounce.set(rainy ? 0x596256 : 0x73795c);
   hemisphere.groundColor.copy(nightGroundBounce).lerp(daylightGroundBounce, daylight);
 
   fillLight.intensity =
-    (rainy ? 0.13 : 0.22) + daylight * (rainy ? 0.42 : 0.54) * (1 - golden * 0.65);
+    (rainy ? 0.13 : 0.26 + clearNightBoost * 0.32) +
+    daylight * (rainy ? 0.42 : 0.5) * (1 - golden * 0.65);
   fillLight.color
-    .set(0x829ac2)
+    .set(0x9ab8e8)
     .lerp(daylightFillTint, daylight * (1 - golden * 0.5))
     .lerp(goldenFillTint, golden * 0.32);
   goldenScatter.position.copy(sun.direction).multiplyScalar(300).add(sunTargetPosition);
@@ -7786,10 +7804,18 @@ function updateAtmosphere(now, force = false) {
   goldenScatter.intensity =
     rainy ? 0 : golden * cloudSoftening * 0.3 * sunsetSequenceBalance;
   goldenScatter.visible = goldenScatter.intensity > 0.008;
-  moonLight.position.copy(moonDirection).multiplyScalar(300).add(sunTargetPosition);
+
+  // High-altitude silvery starlight / moonlight key so snow peaks & meadow glow cleanly on starry nights
+  if (moonStrength > 0.08) {
+    moonLight.position.copy(moonDirection).multiplyScalar(300).add(sunTargetPosition);
+  } else {
+    moonLight.position.set(-140, 220, 175).add(sunTargetPosition);
+  }
   moonLight.target.position.copy(sunTargetPosition);
   moonLight.target.updateMatrixWorld();
-  moonLight.intensity = moonStrength * 0.92;
+  moonLight.color.set(moonStrength > 0.08 ? 0xb4ccf5 : 0x9ec0f2);
+  moonLight.intensity = Math.max(moonStrength * 1.18, clearNightBoost * 0.95);
+  moonLight.visible = moonLight.intensity > 0.01;
 
   const sunVisible = sun.direction.y > -0.045;
   sunSprite.visible = sunVisible && daylight > 0.01;
@@ -7813,8 +7839,8 @@ function updateAtmosphere(now, force = false) {
   }
 
   renderer.toneMappingExposure =
-    (rainy ? 0.76 : 0.96) +
-    daylight * (rainy ? 0.58 : 0.70) -
+    (rainy ? 0.76 : 1.06) +
+    daylight * (rainy ? 0.58 : 0.60) -
     golden * daylight * 0.18;
 
   const nextClock = shanghaiClockFormatter.format(date);
