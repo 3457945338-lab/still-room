@@ -8032,6 +8032,7 @@ async function refreshWeather(attempt = 0) {
       await refreshWeather(attempt + 1);
       return;
     }
+    if (weatherState.available) return;
     weatherState = {
       cloudCover: 22,
       visibility: 24000,
