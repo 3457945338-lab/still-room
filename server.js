@@ -536,6 +536,15 @@ wss.on("connection", (ws, request) => {
         return;
       }
 
+      if (message.type === "shrine") {
+        if (now - (ws.lastShrineAt || 0) < 1200) return;
+        const action = String(message.action || "");
+        if (action !== "stone" && action !== "glow" && action !== "card") return;
+        ws.lastShrineAt = now;
+        broadcastToRoom(ws.room, { type: "shrine", action }, ws);
+        return;
+      }
+
       if (message.type !== "avatar") return;
       if (now - ws.lastAvatarAt < 55) return;
       ws.lastAvatarAt = now;

@@ -12,7 +12,7 @@ import {
   applyDomTranslations,
   toggleLang,
   onLangChange
-} from "./i18n.js?v=20261206d";
+} from "./i18n.js?v=20261213a";
 
 const ASSET_BASE = String(window.__STILLROOM_ASSET_BASE__ || "").replace(/\/+$/, "");
 function assetUrl(relPath) {
@@ -4112,6 +4112,7 @@ function updateLocalAvatar(delta, elapsed) {
     ? null
     : findNearestAvailableSeat(state.x, state.z, 2.65);
   updateSitPromptUi();
+  updateShrinePromptUi(state.x, state.z);
 
   localAvatar.root.position.set(
     state.x,
@@ -5684,6 +5685,572 @@ function makeAlpineStoneTexture() {
   });
 }
 
+// ===========================================================================
+// THE PASS SHRINE (垭口祈福角): mani cairn + windproof stone lamp + rope of postcards + bronze bell
+// Everything a visitor writes stays in localStorage on their own device (never uploaded).
+// ===========================================================================
+const SHRINE_STORAGE_KEY = "still-room-shrine-v1";
+const SHRINE_MAX_OWN_CARDS = 14;
+const SHRINE_CATEGORIES = ["family", "friend", "departed", "self"];
+
+function loadShrineState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHRINE_STORAGE_KEY) || "null");
+    if (raw && typeof raw === "object") {
+      return {
+        cards: Array.isArray(raw.cards)
+          ? raw.cards
+              .filter((c) => c && typeof c.text === "string" && SHRINE_CATEGORIES.includes(c.cat))
+              .slice(0, SHRINE_MAX_OWN_CARDS)
+          : [],
+        stones: Math.max(0, Math.min(999, Number(raw.stones) || 0))
+      };
+    }
+  } catch {
+    // ignore corrupted storage
+  }
+  return { cards: [], stones: 0 };
+}
+
+function saveShrineState(state) {
+  try {
+    localStorage.setItem(SHRINE_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // storage may be unavailable (private mode); ritual still plays visually
+  }
+}
+
+function getShrineAmbientCards() {
+  const list = [];
+  for (let i = 1; i <= 11; i += 1) {
+    const raw = t(`shrineAmbient${i}`);
+    const sep = raw.indexOf("|");
+    if (sep < 0) continue;
+    list.push({ id: `ambient-${i}`, cat: raw.slice(0, sep), text: raw.slice(sep + 1), ambient: true });
+  }
+  return list;
+}
+
+function wrapCanvasText(ctx, text, maxWidth, maxLines) {
+  const lines = [];
+  let line = "";
+  for (const ch of Array.from(String(text || ""))) {
+    if (ch === "\n") {
+      lines.push(line);
+      line = "";
+      continue;
+    }
+    const test = line + ch;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line);
+      line = ch;
+    } else {
+      line = test;
+    }
+    if (lines.length >= maxLines) break;
+  }
+  if (line && lines.length < maxLines) lines.push(line);
+  return lines.slice(0, maxLines);
+}
+
+const SHRINE_PAPER = {
+  family: "#f4ead6",
+  friend: "#efe8da",
+  departed: "#e7e5e1",
+  self: "#f2e5d2"
+};
+
+function makeShrineCardTexture(card) {
+  const w = 320;
+  const h = 224;
+  const { canvas: c, ctx } = createSafe2DCanvas(w, h);
+  ctx.fillStyle = SHRINE_PAPER[card.cat] || "#efe8da";
+  ctx.fillRect(0, 0, w, h);
+  // Fibrous handmade paper grain
+  for (let i = 0; i < 260; i += 1) {
+    const x = seededRandom(i * 13 + 7) * w;
+    const y = seededRandom(i * 29 + 3) * h;
+    ctx.fillStyle = i % 2 ? "rgba(90,70,50,0.05)" : "rgba(255,255,255,0.18)";
+    ctx.fillRect(x, y, 6 + seededRandom(i) * 10, 1);
+  }
+  ctx.strokeStyle = "rgba(92, 74, 58, 0.28)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(10, 10, w - 20, h - 20);
+  ctx.fillStyle = "rgba(96, 78, 62, 0.62)";
+  ctx.font = `500 17px "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif`;
+  ctx.textBaseline = "top";
+  ctx.fillText(t(`shrineCat_${card.cat}`), 24, 22);
+  ctx.fillStyle = "rgba(52, 42, 34, 0.9)";
+  ctx.font = `400 25px "STKaiti", "KaiTi", "Kaiti SC", "STSong", "Songti SC", Georgia, serif`;
+  const lines = wrapCanvasText(ctx, card.text, w - 52, 4);
+  lines.forEach((ln, idx) => ctx.fillText(ln, 26, 58 + idx * 36));
+  return canvasToSafeTexture(c, {
+    colorSpace: THREE.SRGBColorSpace,
+    anisotropy: 4,
+    generateMipmaps: true
+  });
+}
+
+function makeShrineGlowTexture() {
+  const { canvas: c, ctx } = createSafe2DCanvas(128, 128);
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, "rgba(255, 250, 236, 1)");
+  g.addColorStop(0.18, "rgba(255, 228, 184, 0.85)");
+  g.addColorStop(0.45, "rgba(255, 196, 132, 0.28)");
+  g.addColorStop(1, "rgba(255, 180, 110, 0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  return canvasToSafeTexture(c, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true });
+}
+
+function buildPassShrine({
+  group,
+  worldPoint,
+  baseHeading,
+  flatDirection,
+  registerObstacle,
+  stoneMat,
+  lightStoneMat,
+  darkWoodMat,
+  warmWoodMat,
+  ropeMat,
+  brassMat
+}) {
+  const shrineState = loadShrineState();
+  const root = new THREE.Group();
+  const origin = worldPoint(2.5, 6.7);
+  root.position.copy(origin);
+  root.rotation.y = baseHeading + 0.46;
+  group.add(root);
+
+  const pickables = [];
+  const tagPick = (obj, kind, extra = {}) => {
+    obj.traverse((node) => {
+      if (node.isMesh) {
+        node.userData.shrineKind = kind;
+        Object.assign(node.userData, extra);
+        pickables.push(node);
+      }
+    });
+  };
+
+  const shade = new THREE.Mesh(
+    new THREE.CircleGeometry(1.55, 28),
+    new THREE.MeshBasicMaterial({ color: 0x091016, transparent: true, opacity: 0.15, depthWrite: false })
+  );
+  shade.rotation.x = -Math.PI / 2;
+  shade.scale.set(1.25, 0.85, 1);
+  shade.position.set(0, 0.017, -0.25);
+  root.add(shade);
+
+  // --- 1. Knee-high weathered mani cairn ---------------------------------
+  const cairn = new THREE.Group();
+  const makeSlab = (r, sx, sy, sz, seed, light) => {
+    const geo = new THREE.SphereGeometry(r, 14, 10);
+    const pos = geo.attributes.position;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i += 1) {
+      v.fromBufferAttribute(pos, i);
+      const n =
+        1 +
+        0.12 * Math.sin(v.x * 5.1 + seed) * Math.cos(v.z * 4.6 - seed) +
+        0.06 * Math.sin(v.y * 6.3 + seed * 0.7);
+      v.multiplyScalar(n);
+      pos.setXYZ(i, v.x * sx, v.y * sy, v.z * sz);
+    }
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, light ? lightStoneMat : stoneMat);
+    m.rotation.y = seededRandom(seed * 17) * Math.PI * 2;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  };
+  const cairnSpecs = [
+    [0, 0.07, 0, 0.36, 1.25, 0.42, 1.05, 3, false],
+    [0.22, 0.06, 0.16, 0.2, 1.2, 0.5, 1.0, 5, true],
+    [-0.24, 0.06, 0.12, 0.19, 1.15, 0.5, 1.1, 7, false],
+    [0.02, 0.19, -0.02, 0.27, 1.2, 0.36, 1.0, 9, true],
+    [-0.04, 0.29, 0.03, 0.21, 1.25, 0.36, 1.0, 11, false],
+    [0.03, 0.37, -0.01, 0.16, 1.2, 0.4, 1.05, 13, true],
+    [-0.01, 0.44, 0.01, 0.11, 1.15, 0.45, 1.0, 15, false]
+  ];
+  for (const [x, y, z, r, sx, sy, sz, seed, light] of cairnSpecs) {
+    const s = makeSlab(r, sx, sy, sz, seed, light);
+    s.position.set(x, y, z);
+    cairn.add(s);
+  }
+  root.add(cairn);
+  tagPick(cairn, "cairn");
+
+  // Stones that visitors have added (persisted count, capped mesh pool)
+  const addedStones = [];
+  const MAX_ADDED_STONE_MESHES = 22;
+  const stoneSlot = (i) => {
+    const ring = Math.floor(i / 7);
+    const ang = i * 2.399 + ring * 0.6;
+    const rad = 0.2 + (i % 3) * 0.05 + ring * 0.035;
+    return new THREE.Vector3(Math.cos(ang) * rad, 0.12 + ring * 0.05 + (i % 2) * 0.02, Math.sin(ang) * rad * 0.85);
+  };
+  const spawnAddedStone = (index, animate) => {
+    let mesh;
+    if (addedStones.length >= MAX_ADDED_STONE_MESHES) {
+      mesh = addedStones.shift();
+    } else {
+      const seed = 40 + index * 3;
+      mesh = makeSlab(0.06 + seededRandom(seed) * 0.025, 1.3, 0.5, 1.05, seed, index % 2 === 0);
+      cairn.add(mesh);
+      tagPick(mesh, "cairn");
+    }
+    const slot = stoneSlot(index % 30);
+    mesh.position.copy(slot);
+    mesh.userData.restY = slot.y;
+    addedStones.push(mesh);
+    if (animate) {
+      mesh.position.y = slot.y + 0.75;
+      fallingStones.push({ mesh, t: 0, from: slot.y + 0.75, to: slot.y });
+    }
+    return mesh;
+  };
+  const fallingStones = [];
+  for (let i = 0; i < Math.min(shrineState.stones, MAX_ADDED_STONE_MESHES); i += 1) {
+    spawnAddedStone(i, false);
+  }
+  let stoneIndex = shrineState.stones;
+
+  // --- 2. Windproof butter lamp tucked into the cairn's front niche -------
+  const lamp = new THREE.Group();
+  lamp.position.set(0.3, 0.12, 0.3);
+  const lampSlab = makeSlab(0.09, 1.3, 0.35, 1.1, 77, true);
+  lampSlab.position.y = 0;
+  lamp.add(lampSlab);
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.026, 0.04, 14), brassMat);
+  cup.position.y = 0.04;
+  cup.castShadow = true;
+  lamp.add(cup);
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffc887, transparent: true, opacity: 0.95 });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.045, 10), flameMat);
+  flame.position.y = 0.083;
+  lamp.add(flame);
+  const glowTex = makeShrineGlowTexture();
+  const lampHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xffcf95,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    })
+  );
+  lampHalo.scale.setScalar(0.22);
+  lampHalo.position.y = 0.085;
+  lamp.add(lampHalo);
+  const lampLight = new THREE.PointLight(0xffb468, 0.9, 3.8, 1.6);
+  lampLight.position.y = 0.12;
+  lamp.add(lampLight);
+  root.add(lamp);
+  tagPick(lamp, "lamp");
+
+  // --- 3. Two weathered posts + two sagging hemp ropes of postcards --------
+  const postH = 1.62;
+  const postX = 1.05;
+  const postZ = -0.62;
+  const ropeYs = [1.46, 1.1];
+  const ropeSag = [0.08, 0.065];
+  const posts = new THREE.Group();
+  for (const px of [-postX, postX]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.05, postH, 9), darkWoodMat);
+    post.position.set(px, postH / 2 - 0.02, postZ);
+    post.rotation.z = px > 0 ? -0.025 : 0.03;
+    post.castShadow = true;
+    posts.add(post);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.03, 9), darkWoodMat);
+    cap.position.set(px, postH - 0.02, postZ);
+    posts.add(cap);
+  }
+  root.add(posts);
+  tagPick(posts, "rope");
+
+  const ropePoint = (ropeIdx, u) => {
+    // u: 0..1 across from left post to right post
+    const x = -postX + 0.05 + u * (postX * 2 - 0.1);
+    const y = ropeYs[ropeIdx] - Math.sin(u * Math.PI) * ropeSag[ropeIdx];
+    return new THREE.Vector3(x, y, postZ + 0.01);
+  };
+  const ropes = new THREE.Group();
+  for (let r = 0; r < ropeYs.length; r += 1) {
+    const pts = [];
+    for (let i = 0; i <= 14; i += 1) pts.push(ropePoint(r, i / 14));
+    const tube = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, 0.0065, 5, false),
+      ropeMat
+    );
+    ropes.add(tube);
+  }
+  root.add(ropes);
+  tagPick(ropes, "rope");
+
+  // Small bronze bell hanging from the upper rope near the right post
+  const bellPivot = new THREE.Group();
+  bellPivot.position.copy(ropePoint(0, 0.97));
+  const bellCord = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.07, 5), ropeMat);
+  bellCord.position.y = -0.035;
+  bellPivot.add(bellCord);
+  const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.034, 0.055, 14, 1, true), brassMat);
+  bell.material = brassMat;
+  bell.position.y = -0.095;
+  bell.castShadow = true;
+  bellPivot.add(bell);
+  const bellCap = new THREE.Mesh(new THREE.SphereGeometry(0.015, 10, 8), brassMat);
+  bellCap.position.y = -0.068;
+  bellPivot.add(bellCap);
+  root.add(bellPivot);
+  tagPick(bellPivot, "rope");
+  let bellSwing = 0;
+
+  // Card slots: 7 per rope, 14 total. Clip + swinging card on a pivot.
+  const SLOT_COUNT = 14;
+  const SLOT_ORDER = [3, 10, 1, 8, 5, 12, 0, 7, 2, 9, 4, 11, 6, 13];
+  const cardGeo = new THREE.PlaneGeometry(0.13, 0.091);
+  cardGeo.translate(0, -0.052, 0);
+  const clipGeo = new THREE.BoxGeometry(0.014, 0.03, 0.012);
+  const slots = [];
+  for (let i = 0; i < SLOT_COUNT; i += 1) {
+    const ropeIdx = i < 7 ? 0 : 1;
+    const local = i % 7;
+    const u = (local + 0.5) / 7 + (ropeIdx ? 0.035 : -0.02);
+    const anchor = ropePoint(ropeIdx, u);
+    const pivot = new THREE.Group();
+    pivot.position.copy(anchor);
+    const clip = new THREE.Mesh(clipGeo, warmWoodMat);
+    clip.position.y = -0.008;
+    pivot.add(clip);
+    clip.userData.shrineKind = "rope";
+    pickables.push(clip);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.92,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      emissive: 0x2b241c,
+      emissiveIntensity: 0.6
+    });
+    const mesh = new THREE.Mesh(cardGeo, mat);
+    mesh.castShadow = true;
+    mesh.visible = false;
+    mesh.userData.shrineKind = "card";
+    mesh.userData.slotIndex = i;
+    pivot.add(mesh);
+    pickables.push(mesh);
+    root.add(pivot);
+    slots.push({ pivot, mesh, mat, card: null, phase: i * 0.83, boost: 0 });
+  }
+
+  const ownCards = () => shrineState.cards;
+  const refreshCards = () => {
+    const own = ownCards();
+    const ambient = getShrineAmbientCards();
+    const ambientCount = Math.max(0, Math.min(ambient.length, SLOT_COUNT - 3 - own.length));
+    const assignment = new Array(SLOT_COUNT).fill(null);
+    let cursor = 0;
+    for (const card of own) {
+      if (cursor >= SLOT_COUNT) break;
+      assignment[SLOT_ORDER[cursor]] = card;
+      cursor += 1;
+    }
+    for (let a = 0; a < ambientCount && cursor < SLOT_COUNT; a += 1) {
+      assignment[SLOT_ORDER[cursor]] = ambient[a];
+      cursor += 1;
+    }
+    slots.forEach((slot, idx) => {
+      const card = assignment[idx];
+      const sameCard = slot.card && card && slot.card.id === card.id && slot.card.text === card.text;
+      if (sameCard) return;
+      if (slot.mat.map) {
+        slot.mat.map.dispose();
+        slot.mat.map = null;
+      }
+      slot.card = card;
+      if (card) {
+        slot.mat.map = makeShrineCardTexture(card);
+        slot.mat.needsUpdate = true;
+        slot.mesh.visible = true;
+      } else {
+        slot.mesh.visible = false;
+      }
+    });
+  };
+  refreshCards();
+
+  // Collision so avatars walk around (not through) the cairn and posts
+  root.updateMatrixWorld(true);
+  const regLocal = (lx, lz, radius) => {
+    const wp = root.localToWorld(new THREE.Vector3(lx, 0, lz));
+    registerObstacle(wp.x, wp.z, radius);
+  };
+  regLocal(0, 0, 0.5);
+  regLocal(-postX, postZ, 0.14);
+  regLocal(postX, postZ, 0.14);
+  regLocal(0, postZ, 0.16);
+
+  const center = root.localToWorld(new THREE.Vector3(0, 0, 0.35));
+  const lampWorld = () => lamp.localToWorld(new THREE.Vector3(0, 0.1, 0));
+
+  // --- 4. Rising remembrance glows ----------------------------------------
+  const glows = [];
+  const glowMatBase = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0xfff0d6,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const releaseGlow = (strength = 1) => {
+    const sprite = new THREE.Sprite(glowMatBase.clone());
+    const start = lampWorld();
+    sprite.position.copy(start);
+    sprite.scale.setScalar(0.08);
+    scene.add(sprite);
+    const lateralJitter = (Math.random() - 0.5) * 3.2;
+    const drift = new THREE.Vector3(
+      flatDirection.x * 14 + flatDirection.z * lateralJitter,
+      8.5 + Math.random() * 2.5,
+      flatDirection.z * 14 - flatDirection.x * lateralJitter
+    );
+    glows.push({ sprite, start, drift, t: 0, dur: 12 + Math.random() * 2, strength, phase: Math.random() * 6 });
+  };
+
+  const ringBell = (strength = 1) => {
+    bellSwing = Math.max(bellSwing, 0.55 * strength);
+    for (const slot of slots) slot.boost = Math.max(slot.boost, 0.6 * strength);
+  };
+
+  const addStone = (persist = true) => {
+    spawnAddedStone(stoneIndex, true);
+    stoneIndex += 1;
+    if (persist) {
+      shrineState.stones = Math.min(999, shrineState.stones + 1);
+      saveShrineState(shrineState);
+    }
+  };
+
+  const hangCard = (cat, text) => {
+    if (shrineState.cards.length >= SHRINE_MAX_OWN_CARDS) return null;
+    const weatherText = (weatherElement?.textContent || "").split("·")[0].trim();
+    const card = {
+      id: `own-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      cat,
+      text,
+      at: Date.now(),
+      weather: weatherText
+    };
+    shrineState.cards.unshift(card);
+    saveShrineState(shrineState);
+    refreshCards();
+    ringBell(1);
+    return card;
+  };
+
+  const removeCard = (id) => {
+    const before = shrineState.cards.length;
+    shrineState.cards = shrineState.cards.filter((c) => c.id !== id);
+    if (shrineState.cards.length !== before) {
+      saveShrineState(shrineState);
+      refreshCards();
+      return true;
+    }
+    return false;
+  };
+
+  const remoteRitual = (action) => {
+    if (action === "stone") addStone(false);
+    else if (action === "glow") releaseGlow(0.75);
+    else if (action === "card") ringBell(0.7);
+  };
+
+  let lastElapsed = -1;
+  const update = (elapsed) => {
+    const dt = lastElapsed < 0 ? 0.016 : Math.min(0.1, Math.max(0, elapsed - lastElapsed));
+    lastElapsed = elapsed;
+    const nightStrength = skyMaterial.uniforms.night.value || 0;
+
+    // Lamp flame breathing in the wind (never goes out)
+    const flick = Math.sin(elapsed * 9.3) * 0.08 + Math.sin(elapsed * 23.7) * 0.05 + Math.sin(elapsed * 3.1) * 0.06;
+    flame.scale.set(1 + flick * 0.4, 1 + flick, 1 + flick * 0.4);
+    flame.rotation.z = Math.sin(elapsed * 2.2) * 0.12;
+    lampLight.intensity = (0.55 + nightStrength * 0.75) * (1 + flick * 0.5);
+    lampHalo.material.opacity = 0.32 + nightStrength * 0.4 + flick * 0.12;
+
+    // Postcards swaying on the hemp rope
+    for (const slot of slots) {
+      slot.boost = Math.max(0, slot.boost - dt * 0.35);
+      const amp = 0.1 + slot.boost * 0.35;
+      slot.pivot.rotation.x =
+        Math.sin(elapsed * 1.35 + slot.phase) * amp + Math.sin(elapsed * 2.9 + slot.phase * 1.7) * amp * 0.3;
+      slot.pivot.rotation.z = Math.sin(elapsed * 1.1 + slot.phase * 0.6) * amp * 0.35;
+    }
+
+    // Bell swing
+    bellSwing = Math.max(0, bellSwing - dt * 0.28);
+    bellPivot.rotation.x = Math.sin(elapsed * 7.5) * bellSwing + Math.sin(elapsed * 1.4) * 0.03;
+    bellPivot.rotation.z = Math.cos(elapsed * 6.1) * bellSwing * 0.4;
+
+    // Falling stones settling onto the cairn
+    for (let i = fallingStones.length - 1; i >= 0; i -= 1) {
+      const f = fallingStones[i];
+      f.t += dt / 0.6;
+      const k = Math.min(1, f.t);
+      const eased = 1 - Math.pow(1 - k, 3);
+      const settle = k > 0.82 ? Math.sin((k - 0.82) / 0.18 * Math.PI) * 0.012 : 0;
+      f.mesh.position.y = f.from + (f.to - f.from) * eased + settle;
+      if (k >= 1) {
+        f.mesh.position.y = f.to;
+        fallingStones.splice(i, 1);
+      }
+    }
+
+    // Remembrance glows drifting over the snowline
+    for (let i = glows.length - 1; i >= 0; i -= 1) {
+      const g = glows[i];
+      g.t += dt;
+      const k = g.t / g.dur;
+      if (k >= 1) {
+        scene.remove(g.sprite);
+        g.sprite.material.dispose();
+        glows.splice(i, 1);
+        continue;
+      }
+      const rise = 1 - Math.pow(1 - k, 1.6);
+      g.sprite.position.set(
+        g.start.x + g.drift.x * rise + Math.sin(g.t * 0.9 + g.phase) * 0.35 * k,
+        g.start.y + g.drift.y * rise,
+        g.start.z + g.drift.z * rise + Math.cos(g.t * 0.7 + g.phase) * 0.35 * k
+      );
+      const fadeIn = Math.min(1, g.t / 1.2);
+      const fadeOut = 1 - Math.max(0, (k - 0.62) / 0.38);
+      const pulse = 0.88 + Math.sin(g.t * 2.4 + g.phase) * 0.12;
+      g.sprite.material.opacity = fadeIn * fadeOut * pulse * (0.55 + nightStrength * 0.45) * g.strength;
+      g.sprite.scale.setScalar(0.09 + k * 0.2);
+    }
+  };
+
+  return {
+    pickables,
+    center,
+    update,
+    addStone,
+    releaseGlow,
+    ringBell,
+    hangCard,
+    removeCard,
+    remoteRitual,
+    slotCard: (idx) => slots[idx]?.card || null,
+    ownCardCount: () => shrineState.cards.length,
+    refreshCards
+  };
+}
+
 function buildMeadowCampground({ flatDirection, lateralDirection, meadowHeight }) {
   meadowObstacles.length = 0;
   meadowSeats.length = 0;
@@ -6879,6 +7446,20 @@ function buildMeadowCampground({ flatDirection, lateralDirection, meadowHeight }
   };
   if (captureMode) loadYaks();
 
+  const passShrine = buildPassShrine({
+    group,
+    worldPoint,
+    baseHeading,
+    flatDirection,
+    registerObstacle,
+    stoneMat,
+    lightStoneMat: maniLightStoneMat,
+    darkWoodMat,
+    warmWoodMat,
+    ropeMat,
+    brassMat
+  });
+
   scene.add(group);
 
   let lastFoliageUpdateAt = -1;
@@ -6987,9 +7568,11 @@ function buildMeadowCampground({ flatDirection, lateralDirection, meadowHeight }
         }
       }
     }
+
+    passShrine.update(elapsed);
   };
 
-  return { group, update, loadYaks };
+  return { group, update, loadYaks, shrine: passShrine };
 }
 
 async function loadRealTerrain() {
@@ -8558,6 +9141,23 @@ function trySitAtPointer(clientX, clientY) {
     }
   }
 
+  const shrinePickables = meadowCampground?.shrine?.pickables;
+  if (shrinePickables?.length) {
+    const shrineHits = seatRaycaster.intersectObjects(shrinePickables, false);
+    if (shrineHits.length) {
+      const u = shrineHits[0].object.userData || {};
+      if (u.shrineKind === "card") {
+        const card = meadowCampground.shrine.slotCard(u.slotIndex);
+        if (card) {
+          openShrineCardModal(card);
+          return true;
+        }
+      }
+      openShrineModal(u.shrineKind === "rope" ? "rope" : "ritual");
+      return true;
+    }
+  }
+
   // Tap/click open meadow ground to walk there (especially handy on mobile touchscreens)
   if (!modelViewEnabled || !meadowHeightFunction) return false;
   if (seatRaycaster.ray.direction.y >= -0.02) return false;
@@ -8923,6 +9523,310 @@ function exportMountainPostcard() {
 }
 
 postcardButton?.addEventListener("click", exportMountainPostcard);
+
+// ===========================================================================
+// Pass Shrine UI, WebAudio ritual chimes, and postcard souvenir export
+// ===========================================================================
+const shrinePromptButton = document.querySelector("#shrinePromptButton");
+const shrineModal = document.querySelector("#shrineModal");
+const shrineCloseBtn = document.querySelector("#shrineCloseBtn");
+const shrineTabRitual = document.querySelector("#shrineTabRitual");
+const shrineTabRope = document.querySelector("#shrineTabRope");
+const shrineRitualPane = document.querySelector("#shrineRitualPane");
+const shrineRopePane = document.querySelector("#shrineRopePane");
+const shrineStoneBtn = document.querySelector("#shrineStoneBtn");
+const shrineGlowBtn = document.querySelector("#shrineGlowBtn");
+const shrineCatBar = document.querySelector("#shrineCatBar");
+const shrineCardForm = document.querySelector("#shrineCardForm");
+const shrineCardInput = document.querySelector("#shrineCardInput");
+const shrineCharCount = document.querySelector("#shrineCharCount");
+const shrineFeedback = document.querySelector("#shrineFeedback");
+
+const shrineCardModal = document.querySelector("#shrineCardModal");
+const shrineCardCatLabel = document.querySelector("#shrineCardCatLabel");
+const shrineCardBadge = document.querySelector("#shrineCardBadge");
+const shrineCardText = document.querySelector("#shrineCardText");
+const shrineCardMeta = document.querySelector("#shrineCardMeta");
+const shrineCardSaveBtn = document.querySelector("#shrineCardSaveBtn");
+const shrineCardRemoveBtn = document.querySelector("#shrineCardRemoveBtn");
+const shrineCardCloseBtn = document.querySelector("#shrineCardCloseBtn");
+
+let shrineSelectedCat = "family";
+let shrineActiveCard = null;
+let shrineFeedbackTimer = null;
+let shrineAudioCtx = null;
+
+function playShrineSound(kind, gainScale = 1) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!shrineAudioCtx) shrineAudioCtx = new AudioCtx();
+    if (shrineAudioCtx.state === "suspended") shrineAudioCtx.resume().catch(() => {});
+    const ctx = shrineAudioCtx;
+    const now = ctx.currentTime;
+    const vol = clamp(gainScale, 0.08, 1);
+
+    if (kind === "stone") {
+      // Soft dull stone-on-stone clack + faint warm resonance
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(210, now);
+      osc.frequency.exponentialRampToValueAtTime(92, now + 0.09);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.14 * vol, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.16);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    } else if (kind === "bell") {
+      // Quiet Tibetan bronze wind bell (fundamental + shimmering overtone)
+      for (const [freq, amp, dur] of [
+        [1046, 0.08, 2.2],
+        [2093, 0.032, 1.5],
+        [3140, 0.014, 0.9]
+      ]) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.0005, now);
+        gain.gain.linearRampToValueAtTime(amp * vol, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.05);
+      }
+    } else if (kind === "glow") {
+      // Warm soft singing-bowl fifth shimmer
+      for (const [freq, amp, dur] of [
+        [528, 0.055, 2.6],
+        [792, 0.026, 2.1]
+      ]) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.0005, now);
+        gain.gain.linearRampToValueAtTime(amp * vol, now + 0.18);
+        gain.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.05);
+      }
+    }
+  } catch {
+    // WebAudio optional
+  }
+}
+
+function sendShrineAction(action) {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "shrine", action }));
+  }
+}
+
+function showShrineFeedback(msg) {
+  if (!shrineFeedback) return;
+  shrineFeedback.textContent = msg;
+  shrineFeedback.hidden = false;
+  clearTimeout(shrineFeedbackTimer);
+  shrineFeedbackTimer = window.setTimeout(() => {
+    shrineFeedback.hidden = true;
+  }, 3600);
+}
+
+function isShrineModalOpen() {
+  return Boolean(shrineModal && !shrineModal.hidden);
+}
+
+function isShrineCardModalOpen() {
+  return Boolean(shrineCardModal && !shrineCardModal.hidden);
+}
+
+function setShrineTab(tab) {
+  const isRope = tab === "rope";
+  shrineTabRitual?.classList.toggle("is-active", !isRope);
+  shrineTabRitual?.setAttribute("aria-selected", String(!isRope));
+  shrineTabRope?.classList.toggle("is-active", isRope);
+  shrineTabRope?.setAttribute("aria-selected", String(isRope));
+  if (shrineRitualPane) shrineRitualPane.hidden = isRope;
+  if (shrineRopePane) shrineRopePane.hidden = !isRope;
+  if (isRope) shrineCardInput?.focus();
+}
+
+function openShrineModal(tab = "ritual") {
+  if (!shrineModal) return;
+  closeShrineCardModal();
+  shrineModal.hidden = false;
+  setShrineTab(tab);
+}
+
+function closeShrineModal() {
+  if (shrineModal) shrineModal.hidden = true;
+}
+
+function openShrineCardModal(card) {
+  if (!shrineCardModal || !card) return;
+  closeShrineModal();
+  shrineActiveCard = card;
+  if (shrineCardCatLabel) shrineCardCatLabel.textContent = t(`shrineCat_${card.cat}`);
+  if (shrineCardBadge) {
+    shrineCardBadge.textContent = card.ambient ? t("shrineCardAmbientBadge") : t("shrineCardOwnBadge");
+  }
+  if (shrineCardText) shrineCardText.textContent = card.text;
+  if (shrineCardMeta) {
+    if (card.at) {
+      const d = new Date(card.at);
+      const dateStr = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
+      shrineCardMeta.textContent = card.weather ? `${dateStr} · ${card.weather}` : dateStr;
+    } else {
+      shrineCardMeta.textContent = t("topbarTitle");
+    }
+  }
+  if (shrineCardRemoveBtn) shrineCardRemoveBtn.hidden = Boolean(card.ambient);
+  shrineCardModal.hidden = false;
+}
+
+function closeShrineCardModal() {
+  if (shrineCardModal) shrineCardModal.hidden = true;
+  shrineActiveCard = null;
+}
+
+function exportShrineCardImage(card) {
+  if (!card || !renderer || webglContextLost) return;
+  try {
+    renderer.render(scene, camera);
+    const outW = 1200;
+    const outH = 840;
+    const { canvas: outCanvas, ctx } = createSafe2DCanvas(outW, outH);
+    const srcW = renderer.domElement.width || window.innerWidth;
+    const srcH = renderer.domElement.height || window.innerHeight;
+    const scale = Math.max(outW / srcW, outH / srcH);
+    const drawW = srcW * scale;
+    const drawH = srcH * scale;
+    ctx.drawImage(renderer.domElement, (outW - drawW) / 2, (outH - drawH) / 2, drawW, drawH);
+
+    // Subtle dark scrim & warm paper postcard overlay at bottom
+    const grad = ctx.createLinearGradient(0, outH * 0.45, 0, outH);
+    grad.addColorStop(0, "rgba(8, 13, 22, 0)");
+    grad.addColorStop(1, "rgba(8, 13, 22, 0.78)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, outH * 0.45, outW, outH * 0.55);
+
+    const pad = 54;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillStyle = "rgba(255, 246, 232, 0.72)";
+    ctx.font = `500 22px "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif`;
+    ctx.fillText(`${t(`shrineCat_${card.cat}`)} · ${t("topbarTitle")}`, pad, outH - 148);
+
+    ctx.fillStyle = "rgba(255, 251, 246, 0.96)";
+    ctx.font = `400 38px "STKaiti", "KaiTi", "Kaiti SC", "STSong", "Songti SC", Georgia, serif`;
+    const lines = wrapCanvasText(ctx, card.text, outW - pad * 2, 2);
+    lines.forEach((ln, idx) => {
+      ctx.fillText(ln, pad, outH - 92 + idx * 48);
+    });
+
+    const dataUrl = outCanvas.toDataURL("image/png");
+    outCanvas.width = 0;
+    outCanvas.height = 0;
+    presentOrDownloadImage({
+      dataUrl,
+      filename: `still-room-shrine-${Date.now()}.png`,
+      titleKey: "imageSavePostcardTitle"
+    });
+  } catch (err) {
+    console.warn("[StillRoom] Shrine card export failed:", err);
+  }
+}
+
+let lastShrinePromptVisible = false;
+function updateShrinePromptUi(x, z) {
+  if (!shrinePromptButton) return;
+  const center = meadowCampground?.shrine?.center;
+  const visible = Boolean(
+    center &&
+      sceneEntered &&
+      !captureMode &&
+      modelViewEnabled &&
+      !activeSeat &&
+      Math.hypot(x - center.x, z - center.z) <= 3.4
+  );
+  if (visible !== lastShrinePromptVisible) {
+    lastShrinePromptVisible = visible;
+    shrinePromptButton.hidden = !visible;
+  }
+}
+
+shrinePromptButton?.addEventListener("click", () => openShrineModal("ritual"));
+shrineCloseBtn?.addEventListener("click", closeShrineModal);
+shrineModal?.addEventListener("click", (e) => {
+  if (e.target === shrineModal) closeShrineModal();
+});
+shrineTabRitual?.addEventListener("click", () => setShrineTab("ritual"));
+shrineTabRope?.addEventListener("click", () => setShrineTab("rope"));
+
+shrineStoneBtn?.addEventListener("click", () => {
+  meadowCampground?.shrine?.addStone(true);
+  playShrineSound("stone", 1);
+  sendShrineAction("stone");
+  showShrineFeedback(t("shrineStoneDone"));
+});
+
+shrineGlowBtn?.addEventListener("click", () => {
+  meadowCampground?.shrine?.releaseGlow(1);
+  playShrineSound("glow", 1);
+  sendShrineAction("glow");
+  showShrineFeedback(t("shrineGlowDone"));
+});
+
+shrineCatBar?.addEventListener("click", (e) => {
+  const btn = e.target.closest?.(".shrine-cat");
+  if (!btn) return;
+  const cat = btn.dataset.cat;
+  if (!SHRINE_CATEGORIES.includes(cat)) return;
+  shrineSelectedCat = cat;
+  for (const el of shrineCatBar.querySelectorAll(".shrine-cat")) {
+    el.classList.toggle("is-active", el === btn);
+  }
+});
+
+shrineCardInput?.addEventListener("input", () => {
+  if (shrineCharCount) {
+    shrineCharCount.textContent = `${shrineCardInput.value.length} / 40`;
+  }
+});
+
+shrineCardForm?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = String(shrineCardInput?.value || "").trim().slice(0, 40);
+  if (!text) return;
+  const card = meadowCampground?.shrine?.hangCard(shrineSelectedCat, text);
+  if (!card) {
+    showShrineFeedback(t("shrineCardFull"));
+    return;
+  }
+  playShrineSound("bell", 1);
+  sendShrineAction("card");
+  if (shrineCardInput) shrineCardInput.value = "";
+  if (shrineCharCount) shrineCharCount.textContent = "0 / 40";
+  showShrineFeedback(t("shrineCardDone"));
+});
+
+shrineCardCloseBtn?.addEventListener("click", closeShrineCardModal);
+shrineCardModal?.addEventListener("click", (e) => {
+  if (e.target === shrineCardModal) closeShrineCardModal();
+});
+shrineCardSaveBtn?.addEventListener("click", () => {
+  if (shrineActiveCard) exportShrineCardImage(shrineActiveCard);
+});
+shrineCardRemoveBtn?.addEventListener("click", () => {
+  if (shrineActiveCard && !shrineActiveCard.ambient) {
+    meadowCampground?.shrine?.removeCard(shrineActiveCard.id);
+    closeShrineCardModal();
+  }
+});
 
 const POSTCARD_QR_KEY = "still-room-postcard-qr";
 let includePostcardQr = false;
@@ -9303,7 +10207,23 @@ hintMusicBtn?.addEventListener("click", () => {
 });
 
 window.addEventListener("keydown", (event) => {
-  if (event.target instanceof HTMLInputElement) return;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+    if (event.key === "Escape") {
+      closeShrineModal();
+      closeShrineCardModal();
+    }
+    return;
+  }
+  if (event.key === "Escape" && (isShrineModalOpen() || isShrineCardModalOpen())) {
+    closeShrineModal();
+    closeShrineCardModal();
+    return;
+  }
+  if (sceneEntered && !captureMode && (event.key === "f" || event.key === "F")) {
+    if (isShrineModalOpen()) closeShrineModal();
+    else openShrineModal("ritual");
+    return;
+  }
   if (!sceneEntered) {
     if (event.key === "Enter") enterScene();
     return;
@@ -9514,6 +10434,12 @@ function connectChat() {
               ? t("chatRateNotice")
               : packet.message;
         if (msg) appendSystemNotice(msg);
+      }
+      if (packet.type === "shrine") {
+        meadowCampground?.shrine?.remoteRitual(packet.action);
+        if (packet.action === "stone") playShrineSound("stone", 0.35);
+        else if (packet.action === "glow") playShrineSound("glow", 0.35);
+        else if (packet.action === "card") playShrineSound("bell", 0.4);
       }
       if (packet.type === "chat") {
         appendMessage(packet.name, packet.text);
@@ -9783,6 +10709,7 @@ loadRealTerrain().catch((error) => {
 });
 
 onLangChange(() => {
+  meadowCampground?.shrine?.refreshCards?.();
   if (!sceneEntered && !explicitRoomParam) {
     roomId = getLang() === "en" ? "mountain-en" : "mountain-zh";
   }

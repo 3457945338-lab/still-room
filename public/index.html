@@ -30,7 +30,7 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23101a26'/%3E%3Cpath d='M8 50 L28 18 L39 34 L46 25 L58 50 Z' fill='%23dce6f2'/%3E%3Cpath d='M28 18 L35 28 L29 31 L25 27 Z' fill='%23f6c98e'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="/styles.css?v=20261206e" />
+    <link rel="stylesheet" href="/styles.css?v=20261213a" />
   </head>
   <body>
     <main id="stage" data-i18n-aria="stageAria" aria-label="南迦巴瓦三维远景观赏场景">
@@ -132,6 +132,11 @@
       <button id="sitPromptButton" class="sit-prompt" type="button" hidden>
         <span class="sit-key">E</span>
         <span data-i18n="sitPromptShort">坐下看山</span>
+      </button>
+
+      <button id="shrinePromptButton" class="sit-prompt shrine-prompt" type="button" hidden>
+        <span class="sit-key">F</span>
+        <span data-i18n="shrinePrompt">垭口祈福角</span>
       </button>
 
       <button id="audioVisualizerWrap" class="audio-visualizer" type="button" data-i18n-aria="musicBtnOpenAria" data-i18n-title="musicBtnOpenAria" aria-label="打开音乐面板" title="打开音乐面板">
@@ -296,6 +301,77 @@
         </div>
       </div>
 
+      <div class="share-modal-backdrop" id="shrineModal" hidden>
+        <div class="share-modal shrine-modal" role="dialog" aria-modal="true" aria-labelledby="shrineModalTitle">
+          <div class="share-modal-head">
+            <div>
+              <strong id="shrineModalTitle" data-i18n="shrineTitle">垭口祈福角</strong>
+              <p class="shrine-modal-sub" data-i18n="shrineSubtitle">玛尼石台 · 不灭防风灯 · 山风明信片</p>
+            </div>
+            <button id="shrineCloseBtn" class="talk-close" type="button" data-i18n-aria="shareClose" aria-label="关闭">×</button>
+          </div>
+
+          <div class="shrine-tabs" role="tablist">
+            <button id="shrineTabRitual" class="shrine-tab is-active" type="button" role="tab" aria-selected="true" data-i18n="shrineTabRitual">祈福 · 寄思</button>
+            <button id="shrineTabRope" class="shrine-tab" type="button" role="tab" aria-selected="false" data-i18n="shrineTabRope">挂一张明信片</button>
+          </div>
+
+          <div id="shrineRitualPane" class="shrine-pane">
+            <div class="shrine-ritual-card">
+              <div>
+                <strong data-i18n="shrineStoneTitle">添一块玛尼石</strong>
+                <p data-i18n="shrineStoneDesc">为家人、朋友祈福，或替自己放下一件事</p>
+              </div>
+              <button id="shrineStoneBtn" class="share-action-btn is-primary" type="button" data-i18n="shrineStoneBtn">添一块石</button>
+            </div>
+            <div class="shrine-ritual-card">
+              <div>
+                <strong data-i18n="shrineGlowTitle">点一缕山风微光</strong>
+                <p data-i18n="shrineGlowDesc">给远去或已故的亲人、爱人寄托思念</p>
+              </div>
+              <button id="shrineGlowBtn" class="share-action-btn is-accent" type="button" data-i18n="shrineGlowBtn">点一缕光</button>
+            </div>
+          </div>
+
+          <div id="shrineRopePane" class="shrine-pane" hidden>
+            <div class="shrine-cats" id="shrineCatBar" role="radiogroup">
+              <button class="shrine-cat is-active" type="button" data-cat="family" data-i18n="shrineCat_family">给家人</button>
+              <button class="shrine-cat" type="button" data-cat="friend" data-i18n="shrineCat_friend">给朋友</button>
+              <button class="shrine-cat" type="button" data-cat="departed" data-i18n="shrineCat_departed">给远去的人</button>
+              <button class="shrine-cat" type="button" data-cat="self" data-i18n="shrineCat_self">给自己</button>
+            </div>
+            <form id="shrineCardForm" class="shrine-card-form">
+              <textarea id="shrineCardInput" rows="3" maxlength="40" data-i18n-placeholder="shrineCardPlaceholder" placeholder="写一句不超过 40 字的话，挂进山风里…"></textarea>
+              <div class="shrine-card-form-foot">
+                <span id="shrineCharCount" class="shrine-char-count">0 / 40</span>
+                <button id="shrineHangBtn" class="share-action-btn is-primary" type="submit" data-i18n="shrineCardHangBtn">夹上风绳</button>
+              </div>
+            </form>
+          </div>
+
+          <p id="shrineFeedback" class="shrine-feedback" hidden></p>
+          <p class="shrine-privacy-note" data-i18n="shrinePrivacyNote">你写下的文字仅永久保存在本机浏览器，不上传服务器；同在山前的人只会看见微光与轻响的风铃。</p>
+        </div>
+      </div>
+
+      <div class="share-modal-backdrop" id="shrineCardModal" hidden>
+        <div class="shrine-card-sheet" role="dialog" aria-modal="true" aria-labelledby="shrineCardCatLabel">
+          <div class="shrine-paper-card" id="shrinePaperCard">
+            <div class="shrine-paper-head">
+              <span id="shrineCardCatLabel" class="shrine-paper-cat">给远去的人</span>
+              <span id="shrineCardBadge" class="shrine-paper-badge">山风底笺</span>
+            </div>
+            <p id="shrineCardText" class="shrine-paper-text"></p>
+            <p id="shrineCardMeta" class="shrine-paper-meta"></p>
+          </div>
+          <div class="shrine-card-actions">
+            <button id="shrineCardSaveBtn" class="share-action-btn is-primary" type="button" data-i18n="shrineCardSaveBtn">保存这张明信片</button>
+            <button id="shrineCardRemoveBtn" class="share-action-btn" type="button" hidden data-i18n="shrineCardRemoveBtn">取下这张</button>
+            <button id="shrineCardCloseBtn" class="share-action-btn" type="button" data-i18n="shrineCardCloseBtn">收起</button>
+          </div>
+        </div>
+      </div>
+
       <div class="scene-actions">
         <button id="shareButton" class="share-btn" type="button" data-i18n="shareBtn" data-i18n-title="shareBtnTitle" title="手机扫码免输网址 / 添加到桌面">扫码分享</button>
         <button id="postcardButton" class="postcard" type="button" data-i18n="postcardBtn" data-i18n-title="postcardTitle" title="保存一张不含按钮的山前明信片">明信片</button>
@@ -314,6 +390,6 @@
         }
       }
     </script>
-    <script type="module" src="/app.js?v=20261208a"></script>
+    <script type="module" src="/app.js?v=20261213a"></script>
   </body>
 </html>

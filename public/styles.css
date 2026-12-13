@@ -2193,7 +2193,216 @@ body.capture .footnote {
 
 @media (pointer: coarse) {
   #talkInput,
-  #registrationName {
+  #registrationName,
+  #shrineCardInput {
     font-size: 16px;
   }
+}
+
+/* =========================================================================
+   Mountain Pass Shrine (垭口祈福角)
+   ========================================================================= */
+.shrine-prompt {
+  bottom: 142px;
+  border-color: rgba(246, 212, 166, 0.42);
+}
+
+.shrine-modal {
+  max-width: 400px;
+}
+
+.shrine-modal-sub {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: rgba(235, 228, 224, 0.62);
+}
+
+.shrine-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 12px 0;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(255, 250, 245, 0.05);
+}
+
+.shrine-tab {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(238, 232, 228, 0.68);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.shrine-tab.is-active {
+  background: rgba(238, 206, 174, 0.16);
+  color: rgba(255, 248, 240, 0.96);
+}
+
+.shrine-pane[hidden] {
+  display: none;
+}
+
+.shrine-ritual-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 9px;
+  border: 1px solid rgba(240, 224, 208, 0.14);
+  border-radius: 12px;
+  background: rgba(255, 249, 242, 0.04);
+}
+
+.shrine-ritual-card strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 248, 242, 0.94);
+}
+
+.shrine-ritual-card p {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(232, 226, 224, 0.64);
+}
+
+.shrine-ritual-card .share-action-btn {
+  flex-shrink: 0;
+  min-width: 86px;
+}
+
+.shrine-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.shrine-cat {
+  padding: 5px 10px;
+  border: 1px solid rgba(238, 220, 204, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 248, 242, 0.04);
+  color: rgba(238, 232, 228, 0.78);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.shrine-cat.is-active {
+  border-color: rgba(246, 212, 174, 0.62);
+  background: rgba(132, 96, 70, 0.42);
+  color: #fff6ec;
+}
+
+.shrine-card-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid rgba(240, 224, 208, 0.22);
+  border-radius: 10px;
+  background: rgba(8, 14, 24, 0.65);
+  color: rgba(255, 248, 242, 0.94);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: none;
+}
+
+.shrine-card-form textarea:focus {
+  outline: none;
+  border-color: rgba(246, 212, 174, 0.56);
+}
+
+.shrine-card-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.shrine-char-count {
+  font-size: 11px;
+  color: rgba(232, 226, 224, 0.54);
+}
+
+.shrine-feedback {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(232, 192, 146, 0.14);
+  color: #fce8d0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.shrine-privacy-note {
+  margin: 10px 0 0;
+  padding-top: 9px;
+  border-top: 1px solid rgba(235, 231, 238, 0.1);
+  font-size: 10.5px;
+  line-height: 1.48;
+  color: rgba(232, 226, 228, 0.54);
+}
+
+.shrine-card-sheet {
+  width: 100%;
+  max-width: 360px;
+  margin: auto;
+  padding: 14px;
+  border: 1px solid rgba(244, 224, 208, 0.24);
+  border-radius: 16px;
+  background: rgba(14, 22, 35, 0.94);
+  box-shadow: 0 24px 68px rgba(0, 4, 12, 0.68);
+}
+
+.shrine-paper-card {
+  padding: 18px 18px 16px;
+  border: 1px solid rgba(92, 74, 58, 0.25);
+  border-radius: 10px;
+  background: linear-gradient(155deg, #f5ecdc 0%, #ebe1cf 100%);
+  color: #362c24;
+  box-shadow: inset 0 0 0 6px rgba(255, 252, 245, 0.35);
+}
+
+.shrine-paper-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: rgba(86, 68, 52, 0.72);
+}
+
+.shrine-paper-text {
+  margin: 16px 0 18px;
+  min-height: 68px;
+  font-family: "STKaiti", "KaiTi", "Kaiti SC", "STSong", "Songti SC", Georgia, serif;
+  font-size: 18px;
+  line-height: 1.65;
+  color: #2f251e;
+  word-break: break-word;
+}
+
+.shrine-paper-meta {
+  margin: 0;
+  font-size: 11px;
+  color: rgba(96, 78, 62, 0.65);
+  text-align: right;
+}
+
+.shrine-card-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.shrine-card-actions .share-action-btn {
+  flex: 1;
 }
