@@ -4901,6 +4901,7 @@ const sunSpriteMaterial = new THREE.SpriteMaterial({
   color: 0xffd8cf,
   transparent: true,
   depthWrite: false,
+  fog: false,
   blending: THREE.AdditiveBlending,
   opacity: 0.75
 });
@@ -4913,6 +4914,7 @@ const moonSpriteMaterial = new THREE.SpriteMaterial({
   color: 0xc8d8ff,
   transparent: true,
   depthWrite: false,
+  fog: false,
   blending: THREE.AdditiveBlending,
   opacity: 0
 });
@@ -9904,7 +9906,7 @@ function updateAtmosphere(now, force = false) {
   const cloudClear = 1 - smoothstep(0.32, 0.9, cloud);
   const moonVisible =
     !stormy &&
-    altitude < -0.015 &&
+    altitude < -0.048 &&
     moonPosition.altitude > 0.015 &&
     moonIllumination.fraction > 0.01;
   const moonStrength = moonVisible
@@ -10025,12 +10027,12 @@ function updateAtmosphere(now, force = false) {
 
   const sunVisible = sun.direction.y > -0.045;
   sunSprite.visible = sunVisible && daylight > 0.01;
-  sunSprite.position.copy(sun.direction).multiplyScalar(410);
+  sunSprite.position.copy(camera.position).addScaledVector(sun.direction, 410);
   sunSpriteMaterial.opacity = clamp((altitude + 0.05) * 2.8, 0, 0.78) * cloudSoftening;
   sunSpriteMaterial.color.set(0xffd1c2).lerp(SUN_SPRITE_GOLD_TINT, golden * 0.45);
 
   moonSprite.visible = moonVisible;
-  moonSprite.position.copy(moonDirection).multiplyScalar(410);
+  moonSprite.position.copy(camera.position).addScaledVector(moonDirection, 410);
   moonSpriteMaterial.opacity = moonVisible ? clamp(moonStrength * 1.15, 0, 0.72) : 0;
 
   // Keep legacy CSS stripe layer disabled; drive seamless 3D snow/rain particles instead
@@ -12263,6 +12265,8 @@ renderer.setAnimationLoop(() => {
   }
   positionShrinePromptNearObject();
   sky.position.copy(camera.position);
+  sunSprite.position.copy(camera.position).addScaledVector(skyMaterial.uniforms.sunDirection.value, 410);
+  moonSprite.position.copy(camera.position).addScaledVector(skyMaterial.uniforms.moonDirection.value, 410);
 
   const drift = Math.sin(elapsed * 0.07) * 0.0013;
   camera.rotation.z = drift;
