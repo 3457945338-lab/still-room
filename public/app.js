@@ -12,7 +12,7 @@ import {
   applyDomTranslations,
   toggleLang,
   onLangChange
-} from "./i18n.js?v=20261216d";
+} from "./i18n.js?v=20261221b";
 
 const ASSET_BASE = String(window.__STILLROOM_ASSET_BASE__ || "").replace(/\/+$/, "");
 function assetUrl(relPath) {
@@ -2784,6 +2784,78 @@ async function createAvatarModel(name, isSelf, characterId) {
     rt: restRightToe ? restRightToe.y : 0.025
   };
 
+  // Compute each character's exact local hand palm-back & finger basis from its actual SkinnedMesh
+  // vertices (all 6 GLB rigs have different baked hand-bone roll angles from 6° to 55°).
+  const prayHandLocalInv = {};
+  if (character.animationRig === "standard22") {
+    let skinnedMesh = null;
+    visual.traverse((obj) => {
+      if (!skinnedMesh && obj.isSkinnedMesh && obj.skeleton && obj.geometry?.attributes?.position) {
+        skinnedMesh = obj;
+      }
+    });
+    const spinePos = measureWorldPos("Spine2") || new THREE.Vector3(0, 1.3, 0);
+    if (skinnedMesh) {
+      const gPos = skinnedMesh.geometry.attributes.position;
+      const gIdx = skinnedMesh.geometry.attributes.skinIndex;
+      const gWgt = skinnedMesh.geometry.attributes.skinWeight;
+      const skel = skinnedMesh.skeleton;
+      const tmpV = new THREE.Vector3();
+      const tmpQ = new THREE.Quaternion();
+      for (const haN of ["LeftHand", "RightHand"]) {
+        const bone = bones.get(haN);
+        if (!bone) continue;
+        const ji = skel.bones.indexOf(bone);
+        if (ji < 0 || !skel.boneInverses[ji]) continue;
+        const invB = skel.boneInverses[ji];
+        const pts = [];
+        for (let i = 0; i < gPos.count; i += 1) {
+          const i0 = gIdx.getX(i), i1 = gIdx.getY(i), i2 = gIdx.getZ(i), i3 = gIdx.getW(i);
+          const w0 = gWgt.getX(i), w1 = gWgt.getY(i), w2 = gWgt.getZ(i), w3 = gWgt.getW(i);
+          if ((i0 === ji && w0 > 0.7) || (i1 === ji && w1 > 0.7) || (i2 === ji && w2 > 0.7) || (i3 === ji && w3 > 0.7)) {
+            tmpV.set(gPos.getX(i), gPos.getY(i), gPos.getZ(i)).applyMatrix4(invB);
+            pts.push(tmpV.clone());
+          }
+        }
+        if (pts.length < 12) continue;
+        pts.sort((a, b) => b.lengthSq() - a.lengthSq());
+        const fDir = new THREE.Vector3();
+        const topN = Math.max(5, Math.floor(pts.length * 0.25));
+        for (let i = 0; i < topN; i += 1) fDir.add(pts[i]);
+        fDir.normalize();
+        const refA = Math.abs(fDir.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+        const u1 = new THREE.Vector3().crossVectors(fDir, refA).normalize();
+        const u2 = new THREE.Vector3().crossVectors(fDir, u1).normalize();
+        let bestSpan = 999;
+        const bestN = new THREE.Vector3();
+        const cand = new THREE.Vector3();
+        for (let a = 0; a < 180; a += 2) {
+          const rad = (a * Math.PI) / 180;
+          cand.copy(u1).multiplyScalar(Math.cos(rad)).addScaledVector(u2, Math.sin(rad)).normalize();
+          let mn = 9, mx = -9;
+          for (let k = 0; k < pts.length; k += 1) {
+            const d = pts[k].dot(cand);
+            if (d < mn) mn = d;
+            if (d > mx) mx = d;
+          }
+          if (mx - mn < bestSpan) {
+            bestSpan = mx - mn;
+            bestN.copy(cand);
+          }
+        }
+        const hPos = bone.getWorldPosition(new THREE.Vector3());
+        const outDir = new THREE.Vector3(hPos.x - spinePos.x, 0, hPos.z - spinePos.z);
+        if (outDir.lengthSq() > 1e-4) outDir.normalize();
+        outDir.y = 0.55;
+        outDir.normalize();
+        bone.getWorldQuaternion(tmpQ);
+        if (bestN.clone().applyQuaternion(tmpQ).dot(outDir) < 0) bestN.negate();
+        const a3 = new THREE.Vector3().crossVectors(bestN, fDir).normalize();
+        prayHandLocalInv[haN] = new THREE.Matrix4().makeBasis(bestN, fDir, a3).transpose();
+      }
+    }
+  }
+
   retainAvatarTemplate(character.file);
   root.userData.rig = {
     templateKey: character.file,
@@ -2793,6 +2865,7 @@ async function createAvatarModel(name, isSelf, characterId) {
     seat,
     bones,
     baseRotations,
+    prayHandLocalInv,
     mixer,
     idleAction,
     animationRig: character.animationRig || null,
@@ -3579,39 +3652,38 @@ function poseAvatar(model, walking, seated, elapsed, delta = 1 / 60) {
             rotateAroundWorldAxis(foN, right, 1.52 * p);
             rotateAroundWorldAxis(foN, up, side * 1.14 * p);
           }
-          // Closed-loop wrist convergence across all 6 character rigs until palms press flush together
+          // Closed-loop wrist convergence across all 6 character rigs until palms kiss cleanly at X=0
           const lhBone = rig.bones.get("LeftHand");
           const rhBone = rig.bones.get("RightHand");
           if (lhBone && rhBone) {
             lhBone.getWorldPosition(boneStart);
             rhBone.getWorldPosition(boneEnd);
             const wristGap = boneEnd.sub(boneStart).dot(right);
-            const targetGap = 0.014;
-            if (wristGap > targetGap) {
-              const extraIn = clamp((wristGap - targetGap) * 2.4, 0, 0.65) * p;
+            if (wristGap > 0.036) {
+              const extraIn = clamp((wristGap - 0.036) * 2.4, 0, 0.65) * p;
               rotateAroundWorldAxis("LeftForeArm", up, leftArmSide * extraIn);
               rotateAroundWorldAxis("RightForeArm", up, rightArmSide * extraIn);
+            } else if (wristGap < 0.024) {
+              const extraOut = clamp((0.024 - wristGap) * 2.4, 0, 0.4) * p;
+              rotateAroundWorldAxis("LeftForeArm", up, -leftArmSide * extraOut);
+              rotateAroundWorldAxis("RightForeArm", up, -rightArmSide * extraOut);
             }
           }
-          // Exact GLB-verified hand basis for true 🙏 Anjali Mudra:
-          //   +Z = palm normal on BOTH hands, +Y = fingers (70° upright)
-          //   RightHand: +Z = -right (palm faces left),  +X = +handFwd (thumb -X rests toward chest)
-          //   LeftHand:  +Z = +right (palm faces right), +X = -handFwd (thumb +X rests toward chest)
+          // Per-character mesh-derived true palm basis (handles all 6 GLBs' distinct hand-bone roll angles):
+          //   LeftHand:  targetBack = -right (palm faces +right), targetFingers = handY (70° upright)
+          //   RightHand: targetBack = +right (palm faces -right), targetFingers = handY (70° upright)
+          //   Both thumbs rest cleanly toward the sternum; palms press strictly 180° face-to-face!
           prayHandY.copy(up).multiplyScalar(0.94).addScaledVector(forward, 0.34).normalize();
-          prayHandZ.copy(forward).multiplyScalar(0.94).addScaledVector(up, -0.34).normalize();
-
           for (const [haN, side] of [
             ["LeftHand", leftArmSide],
             ["RightHand", rightArmSide]
           ]) {
             const handBone = rig.bones.get(haN);
-            if (!handBone?.parent) continue;
-            // Right-handed (det=+1) exact 90° inward fold from open-palms-forward:
-            //   side = +1 (Right): palmZ = -right, X = -handFwd  (det = (-F x U) . (-R) = +1)
-            //   side = -1 (Left):  palmZ = +right, X = +handFwd  (det = (+F x U) . (+R) = +1)
-            prayHandX.copy(prayHandZ).multiplyScalar(-side);
-            boneStart.copy(right).multiplyScalar(-side);
-            prayHandMat.makeBasis(prayHandX, prayHandY, boneStart);
+            const localInv = rig.prayHandLocalInv?.[haN];
+            if (!handBone?.parent || !localInv) continue;
+            prayHandX.copy(right).multiplyScalar(side);
+            prayHandZ.crossVectors(prayHandX, prayHandY).normalize();
+            prayHandMat.makeBasis(prayHandX, prayHandY, prayHandZ).multiply(localInv);
             prayHandWorldQ.setFromRotationMatrix(prayHandMat);
             handBone.parent.getWorldQuaternion(prayHandParentQ);
             prayHandLocalQ.copy(prayHandParentQ).invert().multiply(prayHandWorldQ).normalize();
@@ -10129,8 +10201,12 @@ function trySitAtPointer(clientX, clientY) {
         spinPrayerWheelInteractive(idx, 5.8, true);
         return true;
       }
-      if (u.shrineKind === "cairn") {
+      if (u.shrineKind === "cairn" || u.shrineKind === "lamp") {
         triggerPlaceManiStone(false);
+        return true;
+      }
+      if (u.shrineKind === "stupa") {
+        toggleStupaPrayer(false);
         return true;
       }
       if (u.shrineKind === "card") {
@@ -10140,7 +10216,10 @@ function trySitAtPointer(clientX, clientY) {
           return true;
         }
       }
-      openShrineModal(u.shrineKind === "rope" ? "rope" : "ritual");
+      if (u.shrineKind === "rope") {
+        openShrineModal();
+        return true;
+      }
       return true;
     }
   }
@@ -10610,13 +10689,6 @@ const shrinePromptButton = document.querySelector("#shrinePromptButton");
 const shrinePromptLabel = document.querySelector("#shrinePromptLabel");
 const shrineModal = document.querySelector("#shrineModal");
 const shrineCloseBtn = document.querySelector("#shrineCloseBtn");
-const shrineTabRitual = document.querySelector("#shrineTabRitual");
-const shrineTabRope = document.querySelector("#shrineTabRope");
-const shrineRitualPane = document.querySelector("#shrineRitualPane");
-const shrineRopePane = document.querySelector("#shrineRopePane");
-const shrineStoneBtn = document.querySelector("#shrineStoneBtn");
-const shrineGlowBtn = document.querySelector("#shrineGlowBtn");
-const shrineWheelBtn = document.querySelector("#shrineWheelBtn");
 const shrineCatBar = document.querySelector("#shrineCatBar");
 const shrineCardForm = document.querySelector("#shrineCardForm");
 const shrineCardInput = document.querySelector("#shrineCardInput");
@@ -10777,22 +10849,11 @@ function isShrineCardModalOpen() {
   return Boolean(shrineCardModal && !shrineCardModal.hidden);
 }
 
-function setShrineTab(tab) {
-  const isRope = tab === "rope";
-  shrineTabRitual?.classList.toggle("is-active", !isRope);
-  shrineTabRitual?.setAttribute("aria-selected", String(!isRope));
-  shrineTabRope?.classList.toggle("is-active", isRope);
-  shrineTabRope?.setAttribute("aria-selected", String(isRope));
-  if (shrineRitualPane) shrineRitualPane.hidden = isRope;
-  if (shrineRopePane) shrineRopePane.hidden = !isRope;
-  if (isRope) shrineCardInput?.focus();
-}
-
-function openShrineModal(tab = "ritual") {
+function openShrineModal() {
   if (!shrineModal) return;
   closeShrineCardModal();
   shrineModal.hidden = false;
-  setShrineTab(tab);
+  shrineCardInput?.focus();
 }
 
 function closeShrineModal() {
@@ -11008,10 +11069,9 @@ function triggerNearbyShrineAction() {
     return;
   }
   if (nearbyShrineZone === "rope") {
-    openShrineModal("rope");
+    openShrineModal();
     return;
   }
-  openShrineModal("ritual");
 }
 
 function positionShrinePromptNearObject() {
@@ -11106,23 +11166,6 @@ shrinePromptButton?.addEventListener("click", triggerNearbyShrineAction);
 shrineCloseBtn?.addEventListener("click", closeShrineModal);
 shrineModal?.addEventListener("click", (e) => {
   if (e.target === shrineModal) closeShrineModal();
-});
-shrineTabRitual?.addEventListener("click", () => setShrineTab("ritual"));
-shrineTabRope?.addEventListener("click", () => setShrineTab("rope"));
-
-shrineStoneBtn?.addEventListener("click", () => {
-  closeShrineModal();
-  triggerPlaceManiStone(false);
-});
-
-shrineGlowBtn?.addEventListener("click", () => {
-  closeShrineModal();
-  toggleStupaPrayer(false);
-});
-
-shrineWheelBtn?.addEventListener("click", () => {
-  closeShrineModal();
-  togglePrayerWheels(false);
 });
 
 window.__stillRoomShrineStatus = () => meadowCampground?.shrine?.getDebugInfo?.() || null;
