@@ -539,9 +539,9 @@ wss.on("connection", (ws, request) => {
       if (message.type === "shrine") {
         if (now - (ws.lastShrineAt || 0) < 1200) return;
         const action = String(message.action || "");
-        if (action !== "stone" && action !== "glow" && action !== "card") return;
+        if (action !== "stone" && action !== "glow" && action !== "card" && action !== "wheel") return;
         ws.lastShrineAt = now;
-        broadcastToRoom(ws.room, { type: "shrine", action }, ws);
+        broadcastToRoom(ws.room, { type: "shrine", action, fromId: ws.id }, ws);
         return;
       }
 

@@ -30,7 +30,7 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23101a26'/%3E%3Cpath d='M8 50 L28 18 L39 34 L46 25 L58 50 Z' fill='%23dce6f2'/%3E%3Cpath d='M28 18 L35 28 L29 31 L25 27 Z' fill='%23f6c98e'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="/styles.css?v=20261213a" />
+    <link rel="stylesheet" href="/styles.css?v=20261216d" />
   </head>
   <body>
     <main id="stage" data-i18n-aria="stageAria" aria-label="南迦巴瓦三维远景观赏场景">
@@ -136,7 +136,7 @@
 
       <button id="shrinePromptButton" class="sit-prompt shrine-prompt" type="button" hidden>
         <span class="sit-key">F</span>
-        <span data-i18n="shrinePrompt">垭口祈福角</span>
+        <span id="shrinePromptLabel" data-i18n="shrinePrompt">白塔祈福区</span>
       </button>
 
       <button id="audioVisualizerWrap" class="audio-visualizer" type="button" data-i18n-aria="musicBtnOpenAria" data-i18n-title="musicBtnOpenAria" aria-label="打开音乐面板" title="打开音乐面板">
@@ -326,10 +326,17 @@
             </div>
             <div class="shrine-ritual-card">
               <div>
-                <strong data-i18n="shrineGlowTitle">点一缕山风微光</strong>
-                <p data-i18n="shrineGlowDesc">给远去或已故的亲人、爱人寄托思念</p>
+                <strong data-i18n="shrineGlowTitle">白塔合十祈福 · 点山风微光</strong>
+                <p data-i18n="shrineGlowDesc">在白塔前双手合十，给远去或牵挂的人寄一缕微光</p>
               </div>
-              <button id="shrineGlowBtn" class="share-action-btn is-accent" type="button" data-i18n="shrineGlowBtn">点一缕光</button>
+              <button id="shrineGlowBtn" class="share-action-btn is-accent" type="button" data-i18n="shrineGlowBtn">合十祈福</button>
+            </div>
+            <div class="shrine-ritual-card">
+              <div>
+                <strong data-i18n="shrineWheelTitle">拨动藏式转经筒</strong>
+                <p data-i18n="shrineWheelDesc">顺时针轻转一排转经筒，也可直接用手划过或点击画面里的转经筒</p>
+              </div>
+              <button id="shrineWheelBtn" class="share-action-btn is-primary" type="button" data-i18n="shrineWheelBtn">转动经筒</button>
             </div>
           </div>
 
@@ -390,6 +397,6 @@
         }
       }
     </script>
-    <script type="module" src="/app.js?v=20261213a"></script>
+    <script type="module" src="/app.js?v=20261216k"></script>
   </body>
 </html>

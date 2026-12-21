@@ -12,7 +12,7 @@ import {
   applyDomTranslations,
   toggleLang,
   onLangChange
-} from "./i18n.js?v=20261213a";
+} from "./i18n.js?v=20261216d";
 
 const ASSET_BASE = String(window.__STILLROOM_ASSET_BASE__ || "").replace(/\/+$/, "");
 function assetUrl(relPath) {
@@ -3090,8 +3090,8 @@ function clampAvatarPoint(x, z) {
   const relativeZ = pz - avatarWalkOrigin.z;
   const along = relativeX * avatarForward.x + relativeZ * avatarForward.z;
   const lateral = relativeX * avatarLateral.x + relativeZ * avatarLateral.z;
-  const clampedAlong = clamp(along, -4, 14.5);
-  const clampedLateral = clamp(lateral, -12.5, 14.2);
+  const clampedAlong = clamp(along, -4, 18.5);
+  const clampedLateral = clamp(lateral, -14.5, 24.0);
   return {
     x:
       avatarWalkOrigin.x +
@@ -3179,6 +3179,13 @@ const poseTmpAxis = new THREE.Vector3();
 const poseBoneStart = new THREE.Vector3();
 const poseBoneEnd = new THREE.Vector3();
 const poseBoneDir = new THREE.Vector3();
+const prayHandMat = new THREE.Matrix4();
+const prayHandWorldQ = new THREE.Quaternion();
+const prayHandParentQ = new THREE.Quaternion();
+const prayHandLocalQ = new THREE.Quaternion();
+const prayHandX = new THREE.Vector3();
+const prayHandY = new THREE.Vector3();
+const prayHandZ = new THREE.Vector3();
 
 function poseAvatar(model, walking, seated, elapsed, delta = 1 / 60) {
   const rig = model.userData.rig;
@@ -3523,7 +3530,161 @@ function poseAvatar(model, walking, seated, elapsed, delta = 1 / 60) {
       poseArm("LeftArm", "LeftForeArm", "LeftHand", leftArmSide, leftArmWave);
       poseArm("RightArm", "RightForeArm", "RightHand", rightArmSide, rightArmWave);
 
-      // 4. Smooth ankle-based foot grounding (walking) OR exact hip-to-seat alignment with anti-sink foot guard (seated)
+      // 3B. Ritual gestures:
+      //   - pray (sustained 🙏 palms-together until user finishes)
+      //   - wheel (sustained single bent-arm spin until user finishes, or brief swipe)
+      //   - stone (auto two-stage: squat & place stone 0..2.1s -> stand & 🙏 pray 2.1..5.4s)
+      let squatWeight = 0;
+      if (rig.ritual) {
+        if (isMoving || seated) {
+          if (model === localAvatar?.root && rig.ritual.type === "wheel" && rig.ritual.sustained) {
+            meadowCampground?.shrine?.setSustainedWheelSpin?.(false);
+          }
+          rig.ritual = null;
+        } else {
+          rig.ritual.elapsed += safeDelta;
+          if (rig.ritual.sustained) {
+            if (rig.ritual.ending) {
+              rig.ritual.endElapsed = (rig.ritual.endElapsed || 0) + safeDelta;
+              if (rig.ritual.endElapsed >= (rig.ritual.endDuration || 0.52)) {
+                rig.ritual = null;
+              }
+            }
+          } else if (rig.ritual.elapsed >= rig.ritual.duration) {
+            rig.ritual = null;
+          }
+        }
+      }
+      if (rig.ritual && standFactor > 0.5 && w < 0.45) {
+        const r = rig.ritual;
+        const rBlend = 1 - clamp(w / 0.45, 0, 1);
+        const smooth01 = (v) => {
+          const c = clamp(v, 0, 1);
+          return c * c * (3 - 2 * c);
+        };
+        const applyPrayPose = (p, breathPhase = elapsed) => {
+          if (p <= 1e-4) return;
+          const gentleBreath = Math.sin(breathPhase * 1.45) * 0.014 * p;
+          rotateAroundWorldAxis("Spine2", right, -0.07 * p + gentleBreath);
+          rotateAroundWorldAxis("Neck", right, -0.11 * p);
+          rotateAroundWorldAxis("Head", right, -0.14 * p + gentleBreath * 0.5);
+          for (const [upN, foN, side] of [
+            ["LeftArm", "LeftForeArm", leftArmSide],
+            ["RightArm", "RightForeArm", rightArmSide]
+          ]) {
+            // Elbows relaxed forward & slightly inward in front of lower ribs
+            rotateAroundWorldAxis(upN, right, 0.48 * p);
+            rotateAroundWorldAxis(upN, forward, side * 0.14 * p);
+            // Forearms rise smoothly toward chest midline
+            rotateAroundWorldAxis(foN, right, 1.52 * p);
+            rotateAroundWorldAxis(foN, up, side * 1.14 * p);
+          }
+          // Closed-loop wrist convergence across all 6 character rigs until palms press flush together
+          const lhBone = rig.bones.get("LeftHand");
+          const rhBone = rig.bones.get("RightHand");
+          if (lhBone && rhBone) {
+            lhBone.getWorldPosition(boneStart);
+            rhBone.getWorldPosition(boneEnd);
+            const wristGap = boneEnd.sub(boneStart).dot(right);
+            const targetGap = 0.014;
+            if (wristGap > targetGap) {
+              const extraIn = clamp((wristGap - targetGap) * 2.4, 0, 0.65) * p;
+              rotateAroundWorldAxis("LeftForeArm", up, leftArmSide * extraIn);
+              rotateAroundWorldAxis("RightForeArm", up, rightArmSide * extraIn);
+            }
+          }
+          // Exact GLB-verified hand basis for true 🙏 Anjali Mudra:
+          //   +Z = palm normal on BOTH hands, +Y = fingers (70° upright)
+          //   RightHand: +Z = -right (palm faces left),  +X = +handFwd (thumb -X rests toward chest)
+          //   LeftHand:  +Z = +right (palm faces right), +X = -handFwd (thumb +X rests toward chest)
+          prayHandY.copy(up).multiplyScalar(0.94).addScaledVector(forward, 0.34).normalize();
+          prayHandZ.copy(forward).multiplyScalar(0.94).addScaledVector(up, -0.34).normalize();
+
+          for (const [haN, side] of [
+            ["LeftHand", leftArmSide],
+            ["RightHand", rightArmSide]
+          ]) {
+            const handBone = rig.bones.get(haN);
+            if (!handBone?.parent) continue;
+            // Right-handed (det=+1) exact 90° inward fold from open-palms-forward:
+            //   side = +1 (Right): palmZ = -right, X = -handFwd  (det = (-F x U) . (-R) = +1)
+            //   side = -1 (Left):  palmZ = +right, X = +handFwd  (det = (+F x U) . (+R) = +1)
+            prayHandX.copy(prayHandZ).multiplyScalar(-side);
+            boneStart.copy(right).multiplyScalar(-side);
+            prayHandMat.makeBasis(prayHandX, prayHandY, boneStart);
+            prayHandWorldQ.setFromRotationMatrix(prayHandMat);
+            handBone.parent.getWorldQuaternion(prayHandParentQ);
+            prayHandLocalQ.copy(prayHandParentQ).invert().multiply(prayHandWorldQ).normalize();
+            handBone.quaternion.slerp(prayHandLocalQ, p).normalize();
+            handBone.updateMatrixWorld(true);
+          }
+        };
+
+        if (r.type === "pray") {
+          const pIn = smooth01(r.elapsed / 0.42);
+          const pOut = r.sustained
+            ? r.ending
+              ? 1 - smooth01((r.endElapsed || 0) / (r.endDuration || 0.52))
+              : 1
+            : smooth01((r.duration - r.elapsed) / 0.52);
+          applyPrayPose(Math.min(pIn, pOut) * rBlend, elapsed);
+        } else if (r.type === "wheel") {
+          const wIn = smooth01(r.elapsed / 0.28);
+          const wOut = r.sustained
+            ? r.ending
+              ? 1 - smooth01((r.endElapsed || 0) / (r.endDuration || 0.45))
+              : 1
+            : smooth01((r.duration - r.elapsed) / 0.4);
+          const wh = Math.min(wIn, wOut) * rBlend;
+          const wave = Math.sin(r.elapsed * (r.sustained ? 4.8 : 8.2));
+          rotateAroundWorldAxis("Spine2", right, -0.05 * wh);
+          rotateAroundWorldAxis("Spine2", up, 0.07 * wh);
+          rotateAroundWorldAxis("Head", right, -0.04 * wh);
+          rotateAroundWorldAxis("RightArm", right, (0.74 + wave * 0.08) * wh);
+          rotateAroundWorldAxis("RightArm", forward, -rightArmSide * 0.06 * wh);
+          rotateAroundWorldAxis("RightForeArm", right, (0.96 + wave * 0.14) * wh);
+          rotateAroundWorldAxis("RightForeArm", up, rightArmSide * (0.24 + wave * 0.2) * wh);
+          rotateAroundWorldAxis("RightHand", right, -0.14 * wh);
+        } else if (r.type === "stone") {
+          // Stage 1 (0..1.75s): kneel/squat down, lay mani stone, stand back up
+          const squatDur = 1.75;
+          if (r.elapsed < squatDur) {
+            const u = clamp(r.elapsed / squatDur, 0, 1);
+            const q = (u < 0.36 ? smooth01(u / 0.36) : u <= 0.58 ? 1 : smooth01((1 - u) / 0.42)) * rBlend;
+            const placeDip = Math.sin(clamp((u - 0.28) / 0.38, 0, 1) * Math.PI) * rBlend;
+            squatWeight = q;
+            rotateAroundWorldAxis("LeftUpLeg", right, 1.3 * q);
+            rotateAroundWorldAxis("LeftUpLeg", up, 0.16 * q);
+            rotateAroundWorldAxis("LeftLeg", right, -1.96 * q);
+            rotateAroundWorldAxis("LeftFoot", right, 0.64 * q);
+            rotateAroundWorldAxis("RightUpLeg", right, 1.3 * q);
+            rotateAroundWorldAxis("RightUpLeg", up, -0.16 * q);
+            rotateAroundWorldAxis("RightLeg", right, -1.96 * q);
+            rotateAroundWorldAxis("RightFoot", right, 0.64 * q);
+            rotateAroundWorldAxis("Spine", right, -0.14 * q);
+            rotateAroundWorldAxis("Spine1", right, -0.14 * q);
+            rotateAroundWorldAxis("Spine2", right, -0.12 * q);
+            rotateAroundWorldAxis("Neck", right, -0.08 * q);
+            rotateAroundWorldAxis("Head", right, -0.16 * q);
+            rotateAroundWorldAxis("RightArm", right, 0.68 * q + 0.24 * placeDip);
+            rotateAroundWorldAxis("RightArm", forward, rightArmSide * 0.1 * q);
+            rotateAroundWorldAxis("RightForeArm", right, 0.34 * q + 0.18 * placeDip);
+            rotateAroundWorldAxis("RightForeArm", up, rightArmSide * 0.18 * q);
+            rotateAroundWorldAxis("LeftArm", right, 0.3 * q);
+            rotateAroundWorldAxis("LeftForeArm", right, 0.46 * q);
+          }
+          // Stage 2 (1.65..5.25s): rise straight into true 🙏 palms-together prayer for ~3.5 seconds
+          if (r.elapsed >= 1.65) {
+            const pt = r.elapsed - 1.65;
+            const pDur = Math.max(0.9, r.duration - 1.65);
+            const pIn = smooth01(pt / 0.38);
+            const pOut = smooth01((pDur - pt) / 0.55);
+            applyPrayPose(Math.min(pIn, pOut) * rBlend, elapsed);
+          }
+        }
+      }
+
+      // 4. Smooth ankle-based foot grounding (walking), squat foot pinning, OR exact hip-to-seat alignment (seated)
       rig.visual.updateMatrixWorld(true);
       let visualShiftY = 0;
       let nameplateShiftY = 0;
@@ -3561,6 +3722,23 @@ function poseAvatar(model, walking, seated, elapsed, delta = 1 / 60) {
         nameplateShiftY = seatDropY;
         rig.visual.position.x = rig.basePosition.x;
         rig.visual.position.y = rig.basePosition.y + seatDropY;
+        rig.visual.updateMatrixWorld(true);
+      } else if (squatWeight > 1e-4) {
+        rig.walkShiftY = (rig.walkShiftY || 0) * Math.exp(-safeDelta * 12);
+        let squatDropY = -0.44 * squatWeight;
+        if (rig.restFootY) {
+          const minLift = Math.min(
+            footLift("LeftFoot", rig.restFootY.lf),
+            footLift("LeftToeBase", rig.restFootY.lt),
+            footLift("RightFoot", rig.restFootY.rf),
+            footLift("RightToeBase", rig.restFootY.rt)
+          );
+          squatDropY = -minLift;
+        }
+        visualShiftY = squatDropY;
+        nameplateShiftY = squatDropY;
+        rig.visual.position.x = rig.basePosition.x;
+        rig.visual.position.y = rig.basePosition.y + squatDropY;
         rig.visual.updateMatrixWorld(true);
       } else {
         // Use stance ankles only (excluding downward-pointed push-off toes that previously yanked the body upward)
@@ -4019,6 +4197,63 @@ function sendAvatarState(force = false) {
   }));
 }
 
+let ritualFaceHeading = null;
+
+function triggerAvatarRitual(model, type, faceTarget = null, { sustained = false } = {}) {
+  const rig = model?.userData?.rig;
+  if (!rig) return;
+  const durations = { pray: 3.2, wheel: 1.65, stone: 5.4 };
+  const duration = durations[type] || 1.8;
+  if (model === localAvatar?.root) {
+    if (activeSeat) standUpFromSeat(true);
+    walkTarget = null;
+    if (faceTarget && Number.isFinite(faceTarget.x) && Number.isFinite(faceTarget.z)) {
+      const dx = faceTarget.x - localAvatar.state.x;
+      const dz = faceTarget.z - localAvatar.state.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.25 && dist < 6.5) {
+        ritualFaceHeading = Math.atan2(-dx, -dz);
+      }
+    }
+  }
+  if (!sustained && type === "wheel" && rig.ritual?.type === "wheel" && !rig.ritual.sustained) {
+    // Smoothly extend active swipe wheel-turning gesture without snapping
+    rig.ritual.elapsed = Math.min(rig.ritual.elapsed, 0.42);
+    rig.ritual.duration = duration;
+    return;
+  }
+  rig.ritual = {
+    type,
+    elapsed: 0,
+    duration,
+    sustained: Boolean(sustained),
+    ending: false,
+    endElapsed: 0,
+    endDuration: type === "pray" ? 0.52 : 0.45
+  };
+}
+
+function stopAvatarRitual(model, expectedType = null) {
+  const rig = model?.userData?.rig;
+  if (!rig?.ritual) return false;
+  if (expectedType && rig.ritual.type !== expectedType) return false;
+  if (rig.ritual.sustained && !rig.ritual.ending) {
+    rig.ritual.ending = true;
+    rig.ritual.endElapsed = 0;
+    return true;
+  }
+  if (!rig.ritual.sustained) {
+    rig.ritual = null;
+    return true;
+  }
+  return false;
+}
+
+function isLocalSustainedRitual(type) {
+  const r = localAvatar?.root?.userData?.rig?.ritual;
+  return Boolean(r && r.type === type && r.sustained && !r.ending);
+}
+
 function updateLocalAvatar(delta, elapsed) {
   if (!localAvatar) return;
   const state = localAvatar.state;
@@ -4083,6 +4318,11 @@ function updateLocalAvatar(delta, elapsed) {
     }
     if (avatarMoveVector.lengthSq() > 0.001) {
       standExitTarget = null;
+      ritualFaceHeading = null;
+      if (isLocalSustainedRitual("pray") || isLocalSustainedRitual("wheel")) {
+        clearSustainedRitualLoop();
+        meadowCampground?.shrine?.setSustainedWheelSpin?.(false);
+      }
       avatarMoveVector.normalize();
       const speed = 1.65;
       const prevX = state.x;
@@ -4104,6 +4344,16 @@ function updateLocalAvatar(delta, elapsed) {
       state.heading += headingDelta * (1 - Math.exp(-delta * 12));
     }
     state.walking = movedDist > Math.max(1e-4, delta * 0.08);
+    if (!state.walking && ritualFaceHeading !== null) {
+      const hDelta = Math.atan2(
+        Math.sin(ritualFaceHeading - state.heading),
+        Math.cos(ritualFaceHeading - state.heading)
+      );
+      state.heading += hDelta * (1 - Math.exp(-delta * 10));
+      if (Math.abs(hDelta) < 0.015 || !localAvatar.root.userData.rig?.ritual) {
+        ritualFaceHeading = null;
+      }
+    }
   } else {
     state.walking = false;
   }
@@ -5803,9 +6053,184 @@ function makeShrineGlowTexture() {
   return canvasToSafeTexture(c, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true });
 }
 
+function makeStupaPlasterTexture() {
+  const w = 256;
+  const h = 256;
+  const { canvas: c, ctx } = createSafe2DCanvas(w, h);
+  // Warm weathered Tibetan lime-plaster base (never harsh pure white)
+  ctx.fillStyle = "#e6e2d8";
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle hand-laid stone & limewash horizontal masonry bands
+  for (let row = 0; row < 16; row += 1) {
+    const ry = row * 16;
+    const tone = 224 + Math.floor((seededRandom(row * 19 + 5) - 0.5) * 14);
+    ctx.fillStyle = `rgba(${tone}, ${tone - 3}, ${tone - 9}, 0.42)`;
+    ctx.fillRect(0, ry, w, 15);
+    ctx.fillStyle = "rgba(138, 134, 124, 0.14)";
+    ctx.fillRect(0, ry + 15, w, 1);
+  }
+
+  // Subtle vertical highland rain-streak & plaster weathering
+  for (let i = 0; i < 65; i += 1) {
+    const x = seededRandom(i * 23 + 11) * w;
+    const y = seededRandom(i * 31 + 3) * h * 0.4;
+    const len = 45 + seededRandom(i * 17 + 7) * 150;
+    const width = 1.5 + seededRandom(i * 13 + 19) * 4.5;
+    const grad = ctx.createLinearGradient(x, y, x, y + len);
+    grad.addColorStop(0, "rgba(126, 122, 114, 0.12)");
+    grad.addColorStop(0.5, "rgba(140, 136, 128, 0.07)");
+    grad.addColorStop(1, "rgba(140, 136, 128, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, y, width, len);
+  }
+
+  // Fine mineral plaster trowel grain
+  for (let i = 0; i < 1600; i += 1) {
+    const x = seededRandom(i * 11 + 29) * w;
+    const y = seededRandom(i * 29 + 7) * h;
+    const sz = 1 + seededRandom(i * 37 + 13) * 3;
+    ctx.fillStyle = i % 2 === 0 ? "rgba(255,252,244,0.16)" : "rgba(118,112,104,0.11)";
+    ctx.fillRect(x, y, sz, sz);
+  }
+
+  return canvasToSafeTexture(c, {
+    colorSpace: THREE.SRGBColorSpace,
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: 4,
+    generateMipmaps: true
+  });
+}
+
+function makeStupaCanopyTexture() {
+  const w = 256;
+  const h = 128;
+  const { canvas: c, ctx } = createSafe2DCanvas(w, h);
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "#d9af52");
+  grad.addColorStop(0.55, "#c49438");
+  grad.addColorStop(1, "#a67928");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Embossed Tibetan canopy scrollwork & scalloped lower fringe
+  ctx.strokeStyle = "rgba(68, 44, 12, 0.55)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(0, 8, w, 10);
+  ctx.strokeRect(0, h - 18, w, 10);
+
+  const arches = 8;
+  const step = w / arches;
+  for (let i = 0; i < arches; i += 1) {
+    const cx = (i + 0.5) * step;
+    ctx.strokeStyle = "rgba(62, 38, 10, 0.62)";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(cx, 58, step * 0.36, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(255, 224, 138, 0.42)";
+    ctx.beginPath();
+    ctx.arc(cx, 58, step * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(74, 46, 12, 0.55)";
+    ctx.beginPath();
+    ctx.arc(cx, h - 8, step * 0.44, Math.PI, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  return canvasToSafeTexture(c, {
+    colorSpace: THREE.SRGBColorSpace,
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    anisotropy: 4,
+    generateMipmaps: true
+  });
+}
+
+function makePrayerWheelTexture() {
+  const w = 256;
+  const h = 256;
+  const { canvas: c, ctx } = createSafe2DCanvas(w, h);
+
+  // Burnished antique bronze-gold drum body
+  const bodyGrad = ctx.createLinearGradient(0, 0, 0, h);
+  bodyGrad.addColorStop(0, "#b8893c");
+  bodyGrad.addColorStop(0.18, "#cfa454");
+  bodyGrad.addColorStop(0.5, "#be9042");
+  bodyGrad.addColorStop(0.82, "#cfa454");
+  bodyGrad.addColorStop(1, "#9f722d");
+  ctx.fillStyle = bodyGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle muted Tibetan crimson accent bands top & bottom
+  ctx.fillStyle = "rgba(116, 42, 34, 0.72)";
+  ctx.fillRect(0, 26, w, 16);
+  ctx.fillRect(0, h - 42, w, 16);
+
+  // Embossed gold bead borders
+  ctx.fillStyle = "#e8c476";
+  ctx.fillRect(0, 18, w, 5);
+  ctx.fillRect(0, 44, w, 4);
+  ctx.fillRect(0, h - 48, w, 4);
+  ctx.fillRect(0, h - 23, w, 5);
+
+  // 6 repeating sacred ornamental relief panels around circumference so spinning reads crisply
+  const panels = 6;
+  const step = w / panels;
+  for (let i = 0; i < panels; i += 1) {
+    const x0 = i * step;
+    const cx = x0 + step * 0.5;
+    // Crisp dark-bronze & bright-gold vertical divider flutes so rotation is clearly visible at distance
+    ctx.fillStyle = "rgba(42, 24, 8, 0.82)";
+    ctx.fillRect(x0, 48, 5, h - 96);
+    ctx.fillStyle = "rgba(255, 232, 168, 0.65)";
+    ctx.fillRect(x0 + 5, 48, 3, h - 96);
+
+    // Subtle lotus medallion & stylized carved relief motif inside each panel
+    ctx.strokeStyle = "rgba(52, 30, 10, 0.78)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(cx, h * 0.5, step * 0.29, 38, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(255, 234, 170, 0.65)";
+    ctx.beginPath();
+    ctx.arc(cx, h * 0.5 - 15, 5.5, 0, Math.PI * 2);
+    ctx.arc(cx, h * 0.5 + 15, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stylized horizontal embossed strokes
+    ctx.fillStyle = "rgba(58, 34, 10, 0.78)";
+    ctx.fillRect(cx - 11, h * 0.5 - 4, 22, 4.5);
+    ctx.fillRect(cx - 8, h * 0.5 + 4, 16, 3.5);
+    ctx.fillRect(cx - 9, 64, 18, 4.5);
+    ctx.fillRect(cx - 9, h - 68, 18, 4.5);
+  }
+
+  // Fine patina grain
+  for (let i = 0; i < 600; i += 1) {
+    const x = seededRandom(i * 17 + 3) * w;
+    const y = seededRandom(i * 29 + 11) * h;
+    ctx.fillStyle = i % 2 === 0 ? "rgba(255,236,188,0.08)" : "rgba(50,32,12,0.1)";
+    ctx.fillRect(x, y, 3, 2);
+  }
+
+  return canvasToSafeTexture(c, {
+    colorSpace: THREE.SRGBColorSpace,
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    anisotropy: 4,
+    generateMipmaps: true
+  });
+}
+
 function buildPassShrine({
   group,
   worldPoint,
+  meadowHeight,
   baseHeading,
   flatDirection,
   registerObstacle,
@@ -5817,13 +6242,38 @@ function buildPassShrine({
   brassMat
 }) {
   const shrineState = loadShrineState();
-  const root = new THREE.Group();
-  const origin = worldPoint(2.5, 6.7);
-  root.position.copy(origin);
-  root.rotation.y = baseHeading + 0.46;
-  group.add(root);
+
+  // Four distinct, wide-open meadow zones:
+  //   1. White Stupa (藏式白塔):             (13.2, -7.2) — open left pasture ahead of the grazing yak
+  //   2. Tall 6-Wheel Prayer Rack (转经筒):  (13.2,  7.6) — open front-right meadow (left of circular flags)
+  //   3. Compact Mani Cairn + Lamp (玛尼堆): (13.2, 14.2) — right of circular prayer flags, aligned with wheels
+  //   4. Postcard Wind-Rope (风绳明信片):    ( 4.6,  8.8) — independent right-side zone clear of canopy
+  const stupaOrigin = worldPoint(13.2, -7.2);
+  const stupaRoot = new THREE.Group();
+  stupaRoot.position.copy(stupaOrigin);
+  stupaRoot.rotation.y = baseHeading + 0.28;
+  group.add(stupaRoot);
+
+  const wheelOrigin = worldPoint(11.6, 11.4);
+  const wheelRoot = new THREE.Group();
+  wheelRoot.position.copy(wheelOrigin);
+  wheelRoot.rotation.y = baseHeading - 0.34;
+  group.add(wheelRoot);
+
+  const cairnOrigin = worldPoint(11.6, 19.6);
+  const cairnRoot = new THREE.Group();
+  cairnRoot.position.copy(cairnOrigin);
+  cairnRoot.rotation.y = baseHeading - 0.56;
+  group.add(cairnRoot);
+
+  const ropeOrigin = worldPoint(4.6, 8.8);
+  const ropeRoot = new THREE.Group();
+  ropeRoot.position.copy(ropeOrigin);
+  ropeRoot.rotation.y = baseHeading - 0.52;
+  group.add(ropeRoot);
 
   const pickables = [];
+  const wheelPickables = [];
   const tagPick = (obj, kind, extra = {}) => {
     obj.traverse((node) => {
       if (node.isMesh) {
@@ -5834,16 +6284,260 @@ function buildPassShrine({
     });
   };
 
-  const shade = new THREE.Mesh(
-    new THREE.CircleGeometry(1.55, 28),
-    new THREE.MeshBasicMaterial({ color: 0x091016, transparent: true, opacity: 0.15, depthWrite: false })
-  );
-  shade.rotation.x = -Math.PI / 2;
-  shade.scale.set(1.25, 0.85, 1);
-  shade.position.set(0, 0.017, -0.25);
-  root.add(shade);
+  const groundDeltaFor = (parentGroup, lx, lz) => {
+    parentGroup.updateMatrixWorld(true);
+    const wp = parentGroup.localToWorld(new THREE.Vector3(lx, 0, lz));
+    return meadowHeight(wp.x, wp.z) - parentGroup.position.y;
+  };
 
-  // --- 1. Knee-high weathered mani cairn ---------------------------------
+  // =========================================================================
+  // ZONE A1: Tibetan White Stupa (藏式白塔, ~3.58m tall, faithful to ref photo)
+  // =========================================================================
+  const stupaPlasterTex = makeStupaPlasterTexture();
+  const stupaWhiteMat = new THREE.MeshStandardMaterial({
+    map: stupaPlasterTex,
+    bumpMap: isSoftwareRenderer ? null : stupaPlasterTex,
+    bumpScale: isSoftwareRenderer ? 0 : 0.025,
+    color: 0xf4f1ea,
+    roughness: 0.9,
+    metalness: 0.01
+  });
+  const stupaGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xd6ab4f,
+    roughness: 0.34,
+    metalness: 0.78,
+    emissive: 0x241706,
+    emissiveIntensity: 0.14
+  });
+  const stupaCanopyMat = new THREE.MeshStandardMaterial({
+    map: makeStupaCanopyTexture(),
+    color: 0xe6c16d,
+    roughness: 0.38,
+    metalness: 0.74,
+    emissive: 0x241706,
+    emissiveIntensity: 0.12
+  });
+  const stupaDarkBronzeMat = new THREE.MeshStandardMaterial({
+    color: 0x4d3c27,
+    roughness: 0.62,
+    metalness: 0.55
+  });
+
+  const stupa = new THREE.Group();
+  stupaRoot.add(stupa);
+
+  // Soft contact shadow grounding the stupa onto the alpine grass
+  const stupaShade = new THREE.Mesh(
+    new THREE.CircleGeometry(1.38, 32),
+    new THREE.MeshBasicMaterial({ color: 0x091016, transparent: true, opacity: 0.16, depthWrite: false })
+  );
+  stupaShade.rotation.x = -Math.PI / 2;
+  stupaShade.position.y = 0.018;
+  stupa.add(stupaShade);
+
+  // Stepped square white stone plinth base (y: -0.04 -> 0.88m)
+  const stoneFooting = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.1, 1.64), stoneMat);
+  stoneFooting.position.y = 0.01;
+  stoneFooting.receiveShadow = true;
+  stupa.add(stoneFooting);
+
+  const plinthTiers = [
+    [1.54, 0.24, 1.54, 0.16],
+    [1.34, 0.2, 1.34, 0.38],
+    [1.14, 0.16, 1.14, 0.56],
+    [1.22, 0.065, 1.22, 0.672],
+    [1.04, 0.16, 1.04, 0.785],
+    [0.94, 0.05, 0.94, 0.89]
+  ];
+  for (const [bw, bh, bd, by] of plinthTiers) {
+    const tier = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), stupaWhiteMat);
+    tier.position.y = by;
+    tier.castShadow = true;
+    tier.receiveShadow = true;
+    stupa.add(tier);
+  }
+
+  // Plump whitewashed bumpa dome (覆钵塔身, y: 0.91 -> 2.02m)
+  const bumpaProfile = [
+    new THREE.Vector2(0.49, 0.91),
+    new THREE.Vector2(0.55, 0.96),
+    new THREE.Vector2(0.59, 1.06),
+    new THREE.Vector2(0.66, 1.22),
+    new THREE.Vector2(0.715, 1.42),
+    new THREE.Vector2(0.73, 1.60),
+    new THREE.Vector2(0.695, 1.76),
+    new THREE.Vector2(0.59, 1.89),
+    new THREE.Vector2(0.44, 1.97),
+    new THREE.Vector2(0.28, 2.01),
+    new THREE.Vector2(0.01, 2.02)
+  ];
+  const bumpaGeo = new THREE.LatheGeometry(bumpaProfile, 26);
+  // Subtle organic hand-plastered highland surface unevenness (matches ref photo)
+  const bPos = bumpaGeo.attributes.position;
+  for (let i = 0; i < bPos.count; i += 1) {
+    const bx = bPos.getX(i);
+    const by = bPos.getY(i);
+    const bz = bPos.getZ(i);
+    const rad = Math.hypot(bx, bz);
+    if (rad < 0.05) continue;
+    const wobble =
+      1 +
+      0.011 * Math.sin(by * 14.0 + Math.atan2(bz, bx) * 3.0) +
+      0.007 * Math.cos(by * 23.0 - Math.atan2(bz, bx) * 5.0);
+    bPos.setXYZ(i, bx * wobble, by, bz * wobble);
+  }
+  bumpaGeo.computeVertexNormals();
+  const bumpa = new THREE.Mesh(bumpaGeo, stupaWhiteMat);
+  bumpa.castShadow = true;
+  bumpa.receiveShadow = true;
+  stupa.add(bumpa);
+
+  // Subtle base collar around bumpa foot
+  const bumpaCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.56, 0.06, 24), stupaWhiteMat);
+  bumpaCollar.position.y = 0.93;
+  stupa.add(bumpaCollar);
+
+  // Square Harmika / tower neck (方形塔脖, y: 2.00 -> 2.25m)
+  const harmika = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.45), stupaWhiteMat);
+  harmika.position.y = 2.11;
+  harmika.castShadow = true;
+  harmika.receiveShadow = true;
+  stupa.add(harmika);
+
+  const harmikaLip = new THREE.Mesh(new THREE.BoxGeometry(0.49, 0.04, 0.49), stupaWhiteMat);
+  harmikaLip.position.y = 2.235;
+  stupa.add(harmikaLip);
+
+  const spireFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.215, 0.05, 20), stupaGoldMat);
+  spireFoot.position.y = 2.28;
+  stupa.add(spireFoot);
+
+  // Golden 13-ring conical spire (金色十三天相轮, single clean LatheGeometry, y: 2.30 -> 3.08m)
+  const spirePts = [];
+  const ringCount = 13;
+  const spireStartY = 2.30;
+  const spireEndY = 3.08;
+  const ringH = (spireEndY - spireStartY) / ringCount;
+  for (let r = 0; r < ringCount; r += 1) {
+    const t0 = r / ringCount;
+    const t1 = (r + 1) / ringCount;
+    const y0 = spireStartY + r * ringH;
+    const y1 = y0 + ringH;
+    const outerR = THREE.MathUtils.lerp(0.196, 0.106, (t0 + t1) * 0.5);
+    const innerR = outerR * 0.84;
+    spirePts.push(
+      new THREE.Vector2(innerR, y0 + ringH * 0.04),
+      new THREE.Vector2(outerR, y0 + ringH * 0.2),
+      new THREE.Vector2(outerR * 0.985, y1 - ringH * 0.16),
+      new THREE.Vector2(innerR * 0.985, y1 - ringH * 0.02)
+    );
+  }
+  const spireGeo = new THREE.LatheGeometry(spirePts, 22);
+  const spireMesh = new THREE.Mesh(spireGeo, stupaGoldMat);
+  spireMesh.castShadow = true;
+  stupa.add(spireMesh);
+
+  // Inner dark-bronze core behind grooves so all 13 rings read sharply against bright skies
+  const spireCore = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.164, 0.76, 16), stupaDarkBronzeMat);
+  spireCore.position.y = (spireStartY + spireEndY) * 0.5;
+  stupa.add(spireCore);
+
+  // Ornate golden canopy skirt / parasol collar (华盖, y: 3.08 -> 3.26m)
+  const canopyPts = [
+    new THREE.Vector2(0.095, 3.08),
+    new THREE.Vector2(0.152, 3.09),
+    new THREE.Vector2(0.144, 3.14),
+    new THREE.Vector2(0.125, 3.21),
+    new THREE.Vector2(0.094, 3.26)
+  ];
+  const canopyMesh = new THREE.Mesh(new THREE.LatheGeometry(canopyPts, 20), stupaCanopyMat);
+  canopyMesh.castShadow = true;
+  stupa.add(canopyMesh);
+
+  // Lotus petal crown (莲瓣, y: 3.26 -> 3.36m)
+  const lotusBase = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.082, 0.065, 16), stupaGoldMat);
+  lotusBase.position.y = 3.29;
+  stupa.add(lotusBase);
+  const petalGeo = new THREE.ConeGeometry(0.028, 0.085, 5);
+  for (let p = 0; p < 8; p += 1) {
+    const ang = (p / 8) * Math.PI * 2;
+    const petal = new THREE.Mesh(petalGeo, stupaGoldMat);
+    petal.position.set(Math.cos(ang) * 0.092, 3.315, Math.sin(ang) * 0.092);
+    petal.rotation.z = -Math.cos(ang) * 0.34;
+    petal.rotation.x = Math.sin(ang) * 0.34;
+    stupa.add(petal);
+  }
+
+  // Crescent moon, golden sun disc & flame jewel finial (日月金顶刹, y: 3.35 -> 3.60m)
+  const moonCrescent = new THREE.Mesh(
+    new THREE.TorusGeometry(0.068, 0.015, 8, 18, Math.PI * 1.15),
+    stupaGoldMat
+  );
+  moonCrescent.position.y = 3.415;
+  moonCrescent.rotation.z = Math.PI * 0.925;
+  stupa.add(moonCrescent);
+
+  const sunDisc = new THREE.Mesh(new THREE.SphereGeometry(0.046, 14, 12), stupaGoldMat);
+  sunDisc.scale.set(1, 1, 0.68);
+  sunDisc.position.y = 3.455;
+  stupa.add(sunDisc);
+
+  const flameTipPts = [
+    new THREE.Vector2(0.001, 3.495),
+    new THREE.Vector2(0.028, 3.52),
+    new THREE.Vector2(0.022, 3.555),
+    new THREE.Vector2(0.001, 3.605)
+  ];
+  const flameTip = new THREE.Mesh(new THREE.LatheGeometry(flameTipPts, 12), stupaGoldMat);
+  stupa.add(flameTip);
+
+  tagPick(stupa, "stupa");
+
+  // Small windproof butter lamp resting on the stupa's front step (source for stupa prayer light)
+  const glowTex = makeShrineGlowTexture();
+  const stupaLamp = new THREE.Group();
+  stupaLamp.position.set(0, 0.28, 0.72);
+  const stupaCup = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.028, 0.042, 14), brassMat);
+  stupaCup.position.y = 0.021;
+  stupaLamp.add(stupaCup);
+  const stupaFlameMat = new THREE.MeshBasicMaterial({ color: 0xffc887, transparent: true, opacity: 0.95 });
+  const stupaFlame = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.046, 10), stupaFlameMat);
+  stupaFlame.position.y = 0.064;
+  stupaLamp.add(stupaFlame);
+  const stupaHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xffcf95,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    })
+  );
+  stupaHalo.scale.setScalar(0.24);
+  stupaHalo.position.y = 0.068;
+  stupaLamp.add(stupaHalo);
+  const stupaLampLight = new THREE.PointLight(0xffb468, 0.9, 4.4, 1.55);
+  stupaLampLight.position.y = 0.14;
+  stupaLamp.add(stupaLampLight);
+  stupaRoot.add(stupaLamp);
+  tagPick(stupaLamp, "stupa");
+
+  // =========================================================================
+  // ZONE 2: Compact Mani Stone Cairn + Butter Lamp in front of the Circular Prayer Flags
+  // =========================================================================
+  const cairnAnchor = new THREE.Group();
+  cairnAnchor.scale.setScalar(0.82);
+  cairnRoot.add(cairnAnchor);
+
+  const cairnShade = new THREE.Mesh(
+    new THREE.CircleGeometry(0.68, 22),
+    new THREE.MeshBasicMaterial({ color: 0x091016, transparent: true, opacity: 0.16, depthWrite: false })
+  );
+  cairnShade.rotation.x = -Math.PI / 2;
+  cairnShade.position.y = 0.016;
+  cairnAnchor.add(cairnShade);
+
   const cairn = new THREE.Group();
   const makeSlab = (r, sx, sy, sz, seed, light) => {
     const geo = new THREE.SphereGeometry(r, 14, 10);
@@ -5879,7 +6573,7 @@ function buildPassShrine({
     s.position.set(x, y, z);
     cairn.add(s);
   }
-  root.add(cairn);
+  cairnAnchor.add(cairn);
   tagPick(cairn, "cairn");
 
   // Stones that visitors have added (persisted count, capped mesh pool)
@@ -5891,6 +6585,7 @@ function buildPassShrine({
     const rad = 0.2 + (i % 3) * 0.05 + ring * 0.035;
     return new THREE.Vector3(Math.cos(ang) * rad, 0.12 + ring * 0.05 + (i % 2) * 0.02, Math.sin(ang) * rad * 0.85);
   };
+  const fallingStones = [];
   const spawnAddedStone = (index, animate) => {
     let mesh;
     if (addedStones.length >= MAX_ADDED_STONE_MESHES) {
@@ -5911,13 +6606,12 @@ function buildPassShrine({
     }
     return mesh;
   };
-  const fallingStones = [];
   for (let i = 0; i < Math.min(shrineState.stones, MAX_ADDED_STONE_MESHES); i += 1) {
     spawnAddedStone(i, false);
   }
   let stoneIndex = shrineState.stones;
 
-  // --- 2. Windproof butter lamp tucked into the cairn's front niche -------
+  // Windproof butter lamp tucked into the cairn's front niche
   const lamp = new THREE.Group();
   lamp.position.set(0.3, 0.12, 0.3);
   const lampSlab = makeSlab(0.09, 1.3, 0.35, 1.1, 77, true);
@@ -5931,7 +6625,6 @@ function buildPassShrine({
   const flame = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.045, 10), flameMat);
   flame.position.y = 0.083;
   lamp.add(flame);
-  const glowTex = makeShrineGlowTexture();
   const lampHalo = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: glowTex,
@@ -5945,34 +6638,195 @@ function buildPassShrine({
   lampHalo.scale.setScalar(0.22);
   lampHalo.position.y = 0.085;
   lamp.add(lampHalo);
-  const lampLight = new THREE.PointLight(0xffb468, 0.9, 3.8, 1.6);
+  const lampLight = new THREE.PointLight(0xffb468, 0.95, 4.2, 1.55);
   lampLight.position.y = 0.12;
   lamp.add(lampLight);
-  root.add(lamp);
+  cairnAnchor.add(lamp);
   tagPick(lamp, "lamp");
 
-  // --- 3. Two weathered posts + two sagging hemp ropes of postcards --------
+  // =========================================================================
+  // ZONE 3: Tall Row of 6 Interactive Spinning Tibetan Prayer Wheels (加高版藏式转经筒)
+  // =========================================================================
+  const wheelRack = new THREE.Group();
+  wheelRoot.add(wheelRack);
+
+  const wheelShade = new THREE.Mesh(
+    new THREE.CircleGeometry(1.04, 24),
+    new THREE.MeshBasicMaterial({ color: 0x091016, transparent: true, opacity: 0.14, depthWrite: false })
+  );
+  wheelShade.rotation.x = -Math.PI / 2;
+  wheelShade.scale.set(1.16, 0.46, 1);
+  wheelShade.position.y = 0.016;
+  wheelRack.add(wheelShade);
+
+  // Taller deep timber frame with rain eave roof (~1.73m tall; drums sit at chest/hand height y=1.18m)
+  const rackHalfW = 0.88;
+  const rackPostH = 1.58;
+  const tibetanFriezeMat = new THREE.MeshStandardMaterial({
+    color: 0x6a2e27,
+    roughness: 0.86,
+    metalness: 0.04
+  });
+
+  for (const px of [-rackHalfW, rackHalfW]) {
+    const dy = groundDeltaFor(wheelRoot, px, 0);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.18), stoneMat);
+    foot.position.set(px, dy + 0.035, 0);
+    wheelRack.add(foot);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.074, rackPostH, 0.074), darkWoodMat);
+    post.position.set(px, dy + rackPostH * 0.5 + 0.04, 0);
+    post.castShadow = true;
+    wheelRack.add(post);
+  }
+  const lowTie = new THREE.Mesh(new THREE.BoxGeometry(rackHalfW * 2 + 0.04, 0.05, 0.06), darkWoodMat);
+  lowTie.position.set(0, 0.34, 0);
+  wheelRack.add(lowTie);
+
+  const lowerRail = new THREE.Mesh(new THREE.BoxGeometry(rackHalfW * 2 + 0.08, 0.072, 0.14), darkWoodMat);
+  lowerRail.position.set(0, 0.88, 0);
+  lowerRail.castShadow = true;
+  wheelRack.add(lowerRail);
+
+  const upperRail = new THREE.Mesh(new THREE.BoxGeometry(rackHalfW * 2 + 0.1, 0.072, 0.14), darkWoodMat);
+  upperRail.position.set(0, 1.48, 0);
+  upperRail.castShadow = true;
+  wheelRack.add(upperRail);
+
+  const friezeBar = new THREE.Mesh(new THREE.BoxGeometry(rackHalfW * 2 + 0.14, 0.06, 0.155), tibetanFriezeMat);
+  friezeBar.position.set(0, 1.56, 0);
+  wheelRack.add(friezeBar);
+
+  // Sloped timber rain eave roof (front & back roof planks + ridge beam)
+  const eaveW = rackHalfW * 2 + 0.38;
+  const eavePlankGeo = new THREE.BoxGeometry(eaveW, 0.032, 0.34);
+  const frontEave = new THREE.Mesh(eavePlankGeo, darkWoodMat);
+  frontEave.position.set(0, 1.665, 0.145);
+  frontEave.rotation.x = 0.32;
+  frontEave.castShadow = true;
+  wheelRack.add(frontEave);
+
+  const backEave = new THREE.Mesh(eavePlankGeo, darkWoodMat);
+  backEave.position.set(0, 1.665, -0.145);
+  backEave.rotation.x = -0.32;
+  backEave.castShadow = true;
+  wheelRack.add(backEave);
+
+  const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(eaveW + 0.04, 0.046, 0.062), warmWoodMat);
+  ridgeBeam.position.set(0, 1.725, 0);
+  wheelRack.add(ridgeBeam);
+
+  // 6 antique bronze/gilt spinning prayer wheel cylinders (aligned with standing bent-arm height y=1.18m)
+  const prayerWheelTex = makePrayerWheelTexture();
+  const WHEEL_COUNT = 6;
+  const wheelDrumGeo = new THREE.CylinderGeometry(0.088, 0.088, 0.42, 18);
+  const wheelCapTopGeo = new THREE.CylinderGeometry(0.062, 0.095, 0.042, 16);
+  const wheelCapBotGeo = new THREE.CylinderGeometry(0.095, 0.062, 0.042, 16);
+  const wheelSpindleGeo = new THREE.CylinderGeometry(0.01, 0.01, 0.58, 8);
+  const wheelHitGeo = new THREE.CylinderGeometry(0.125, 0.125, 0.54, 10);
+  const wheelHitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const prayerWheels = [];
+  const wheelWaveQueue = [];
+  const wheelStepX = 0.265;
+  const wheelStartX = -((WHEEL_COUNT - 1) * wheelStepX) * 0.5;
+
+  for (let i = 0; i < WHEEL_COUNT; i += 1) {
+    const wx = wheelStartX + i * wheelStepX;
+    const pivot = new THREE.Group();
+    pivot.position.set(wx, 1.18, 0);
+    pivot.rotation.y = seededRandom(i * 41 + 9) * Math.PI * 2;
+
+    const drumMat = new THREE.MeshStandardMaterial({
+      map: prayerWheelTex,
+      color: 0xf2d79c,
+      roughness: 0.36,
+      metalness: 0.72,
+      emissive: 0x3b2408,
+      emissiveIntensity: 0.1
+    });
+
+    const spindle = new THREE.Mesh(wheelSpindleGeo, stupaDarkBronzeMat);
+    pivot.add(spindle);
+
+    const drum = new THREE.Mesh(wheelDrumGeo, drumMat);
+    drum.castShadow = true;
+    pivot.add(drum);
+
+    const topCap = new THREE.Mesh(wheelCapTopGeo, stupaGoldMat);
+    topCap.position.y = 0.228;
+    pivot.add(topCap);
+
+    const botCap = new THREE.Mesh(wheelCapBotGeo, stupaGoldMat);
+    botCap.position.y = -0.228;
+    pivot.add(botCap);
+
+    const topRim = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.007, 6, 18), stupaGoldMat);
+    topRim.rotation.x = Math.PI / 2;
+    topRim.position.y = 0.208;
+    pivot.add(topRim);
+
+    const botRim = topRim.clone();
+    botRim.position.y = -0.208;
+    pivot.add(botRim);
+
+    // Generous invisible touch/swipe hit cylinder for effortless mobile & desktop spinning
+    const hitMesh = new THREE.Mesh(wheelHitGeo, wheelHitMat);
+    hitMesh.userData.shrineKind = "wheel";
+    hitMesh.userData.wheelIndex = i;
+    pivot.add(hitMesh);
+
+    wheelRack.add(pivot);
+    tagPick(pivot, "wheel", { wheelIndex: i });
+    wheelPickables.push(hitMesh, drum);
+    prayerWheels.push({ pivot, drumMat, speed: 0, phase: i * 0.7 });
+  }
+
+  // Rack-wide invisible swipe hit-box so dragging/swiping anywhere across the timber rack spins wheels smoothly
+  const rackHitBox = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.84, 0.42), wheelHitMat);
+  rackHitBox.position.set(0, 1.18, 0);
+  rackHitBox.userData.shrineKind = "wheel";
+  rackHitBox.userData.wheelRackBox = true;
+  wheelRack.add(rackHitBox);
+  wheelPickables.push(rackHitBox);
+  pickables.push(rackHitBox);
+
+  const wheelIndexFromWorldPoint = (worldPt) => {
+    const localPt = wheelRack.worldToLocal(worldPt.clone());
+    return clamp(Math.round((localPt.x - wheelStartX) / wheelStepX), 0, WHEEL_COUNT - 1);
+  };
+
+  // =========================================================================
+  // ZONE B: Independent Postcard Wind-Rope Zone (4.5–6.5m away from Stupa & Canopy)
+  // =========================================================================
+  const ropeShade = new THREE.Mesh(
+    new THREE.CircleGeometry(1.25, 24),
+    new THREE.MeshBasicMaterial({ color: 0x091016, transparent: true, opacity: 0.13, depthWrite: false })
+  );
+  ropeShade.rotation.x = -Math.PI / 2;
+  ropeShade.scale.set(1.25, 0.42, 1);
+  ropeShade.position.set(0, 0.017, 0);
+  ropeRoot.add(ropeShade);
+
   const postH = 1.62;
   const postX = 1.05;
-  const postZ = -0.62;
+  const postZ = 0;
   const ropeYs = [1.46, 1.1];
   const ropeSag = [0.08, 0.065];
   const posts = new THREE.Group();
   for (const px of [-postX, postX]) {
+    const dy = groundDeltaFor(ropeRoot, px, postZ);
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.05, postH, 9), darkWoodMat);
-    post.position.set(px, postH / 2 - 0.02, postZ);
+    post.position.set(px, dy + postH / 2 - 0.02, postZ);
     post.rotation.z = px > 0 ? -0.025 : 0.03;
     post.castShadow = true;
     posts.add(post);
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.03, 9), darkWoodMat);
-    cap.position.set(px, postH - 0.02, postZ);
+    cap.position.set(px, dy + postH - 0.02, postZ);
     posts.add(cap);
   }
-  root.add(posts);
+  ropeRoot.add(posts);
   tagPick(posts, "rope");
 
   const ropePoint = (ropeIdx, u) => {
-    // u: 0..1 across from left post to right post
     const x = -postX + 0.05 + u * (postX * 2 - 0.1);
     const y = ropeYs[ropeIdx] - Math.sin(u * Math.PI) * ropeSag[ropeIdx];
     return new THREE.Vector3(x, y, postZ + 0.01);
@@ -5987,7 +6841,7 @@ function buildPassShrine({
     );
     ropes.add(tube);
   }
-  root.add(ropes);
+  ropeRoot.add(ropes);
   tagPick(ropes, "rope");
 
   // Small bronze bell hanging from the upper rope near the right post
@@ -6004,7 +6858,7 @@ function buildPassShrine({
   const bellCap = new THREE.Mesh(new THREE.SphereGeometry(0.015, 10, 8), brassMat);
   bellCap.position.y = -0.068;
   bellPivot.add(bellCap);
-  root.add(bellPivot);
+  ropeRoot.add(bellPivot);
   tagPick(bellPivot, "rope");
   let bellSwing = 0;
 
@@ -6042,7 +6896,7 @@ function buildPassShrine({
     mesh.userData.slotIndex = i;
     pivot.add(mesh);
     pickables.push(mesh);
-    root.add(pivot);
+    ropeRoot.add(pivot);
     slots.push({ pivot, mesh, mat, card: null, phase: i * 0.83, boost: 0 });
   }
 
@@ -6082,21 +6936,38 @@ function buildPassShrine({
   };
   refreshCards();
 
-  // Collision so avatars walk around (not through) the cairn and posts
-  root.updateMatrixWorld(true);
-  const regLocal = (lx, lz, radius) => {
-    const wp = root.localToWorld(new THREE.Vector3(lx, 0, lz));
+  // Collisions: smooth circular obstacle around stupa for clockwise kora, plus cairn, prayer wheels & rope posts
+  stupaRoot.updateMatrixWorld(true);
+  wheelRoot.updateMatrixWorld(true);
+  cairnRoot.updateMatrixWorld(true);
+  ropeRoot.updateMatrixWorld(true);
+  const regObj = (obj, lx, lz, radius) => {
+    const wp = obj.localToWorld(new THREE.Vector3(lx, 0, lz));
     registerObstacle(wp.x, wp.z, radius);
   };
-  regLocal(0, 0, 0.5);
-  regLocal(-postX, postZ, 0.14);
-  regLocal(postX, postZ, 0.14);
-  regLocal(0, postZ, 0.16);
+  regObj(stupaRoot, 0, 0, 1.12); // Tibetan white stupa (wide 360° clockwise kora clearance)
+  regObj(cairnRoot, 0, 0, 0.42); // Compact mani stone cairn & lamp before circular prayer flags
+  regObj(wheelRack, -0.5, 0, 0.36); // Tall prayer wheel rack left half
+  regObj(wheelRack, 0.5, 0, 0.36); // Tall prayer wheel rack right half
+  regObj(ropeRoot, -postX, postZ, 0.14); // Postcard rope left post
+  regObj(ropeRoot, postX, postZ, 0.14); // Postcard rope right post
+  regObj(ropeRoot, 0, postZ, 0.16); // Postcard rope center
 
-  const center = root.localToWorld(new THREE.Vector3(0, 0, 0.35));
+  const stupaWorld = stupaRoot.localToWorld(new THREE.Vector3(0, 0, 0));
+  const prayerCenter = stupaRoot.localToWorld(new THREE.Vector3(0, 0, 1.35));
+  const cairnCenter = cairnRoot.localToWorld(new THREE.Vector3(0, 0, 0.35));
+  const wheelCenter = wheelRack.localToWorld(new THREE.Vector3(0, 0, 0.48));
+  const ropeCenter = ropeRoot.localToWorld(new THREE.Vector3(0, 0, 0.35));
+  const promptAnchors = {
+    prayer: stupaRoot.localToWorld(new THREE.Vector3(1.12, 1.48, 0.55)),
+    wheel: wheelRoot.localToWorld(new THREE.Vector3(0, 2.02, 0.22)),
+    cairn: cairnRoot.localToWorld(new THREE.Vector3(0, 0.96, 0)),
+    rope: ropeRoot.localToWorld(new THREE.Vector3(0, 1.88, 0))
+  };
+  const stupaLampWorld = () => stupaLamp.localToWorld(new THREE.Vector3(0, 0.1, 0));
   const lampWorld = () => lamp.localToWorld(new THREE.Vector3(0, 0.1, 0));
 
-  // --- 4. Rising remembrance glows ----------------------------------------
+  // --- Rising remembrance glows (rises from the White Stupa lamp) ---------
   const glows = [];
   const glowMatBase = new THREE.SpriteMaterial({
     map: glowTex,
@@ -6106,9 +6977,9 @@ function buildPassShrine({
     depthWrite: false,
     blending: THREE.AdditiveBlending
   });
-  const releaseGlow = (strength = 1) => {
+  const releaseGlow = (strength = 1, fromCairn = false) => {
     const sprite = new THREE.Sprite(glowMatBase.clone());
-    const start = lampWorld();
+    const start = fromCairn ? lampWorld() : stupaLampWorld();
     sprite.position.copy(start);
     sprite.scale.setScalar(0.08);
     scene.add(sprite);
@@ -6125,6 +6996,40 @@ function buildPassShrine({
     bellSwing = Math.max(bellSwing, 0.55 * strength);
     for (const slot of slots) slot.boost = Math.max(slot.boost, 0.6 * strength);
   };
+
+  const spinWheel = (index, impulse = 5.6, withNeighbors = false) => {
+    const idx = Math.floor(Number(index));
+    if (idx < 0 || idx >= prayerWheels.length) return false;
+    const w = prayerWheels[idx];
+    w.speed = Math.min(11.8, Math.max(w.speed + impulse * 0.65, impulse));
+    if (withNeighbors) {
+      if (idx > 0) prayerWheels[idx - 1].speed = Math.min(11.8, prayerWheels[idx - 1].speed + impulse * 0.22);
+      if (idx + 1 < prayerWheels.length) {
+        prayerWheels[idx + 1].speed = Math.min(11.8, prayerWheels[idx + 1].speed + impulse * 0.22);
+      }
+    }
+    return true;
+  };
+
+  const spinAllWheels = (strength = 1) => {
+    const s = clamp(Number(strength) || 1, 0.35, 1.4);
+    for (let i = 0; i < prayerWheels.length; i += 1) {
+      wheelWaveQueue.push({
+        index: i,
+        delay: i * 0.082,
+        impulse: (5.6 + seededRandom(i * 19 + 3) * 1.1) * s
+      });
+    }
+  };
+
+  let sustainedWheelSpin = false;
+  const setSustainedWheelSpin = (active) => {
+    sustainedWheelSpin = Boolean(active);
+    if (sustainedWheelSpin) spinAllWheels(0.92);
+  };
+
+  const isWheelSpinning = () =>
+    sustainedWheelSpin || wheelWaveQueue.length > 0 || prayerWheels.some((w) => w.speed > 0.02);
 
   const addStone = (persist = true) => {
     spawnAddedStone(stoneIndex, true);
@@ -6167,6 +7072,7 @@ function buildPassShrine({
     if (action === "stone") addStone(false);
     else if (action === "glow") releaseGlow(0.75);
     else if (action === "card") ringBell(0.7);
+    else if (action === "wheel") spinAllWheels(0.72);
   };
 
   let lastElapsed = -1;
@@ -6175,12 +7081,46 @@ function buildPassShrine({
     lastElapsed = elapsed;
     const nightStrength = skyMaterial.uniforms.night.value || 0;
 
-    // Lamp flame breathing in the wind (never goes out)
+    // Lamp flames breathing in the wind (both mani cairn lamp & white stupa step lamp)
     const flick = Math.sin(elapsed * 9.3) * 0.08 + Math.sin(elapsed * 23.7) * 0.05 + Math.sin(elapsed * 3.1) * 0.06;
     flame.scale.set(1 + flick * 0.4, 1 + flick, 1 + flick * 0.4);
     flame.rotation.z = Math.sin(elapsed * 2.2) * 0.12;
-    lampLight.intensity = (0.55 + nightStrength * 0.75) * (1 + flick * 0.5);
+    lampLight.intensity = (0.55 + nightStrength * 0.78) * (1 + flick * 0.5);
     lampHalo.material.opacity = 0.32 + nightStrength * 0.4 + flick * 0.12;
+    stupaFlame.scale.set(1 + flick * 0.4, 1 + flick, 1 + flick * 0.4);
+    stupaFlame.rotation.z = -Math.sin(elapsed * 2.4 + 0.8) * 0.11;
+    stupaLampLight.intensity = (0.52 + nightStrength * 0.82) * (1 + flick * 0.45);
+    stupaHalo.material.opacity = 0.32 + nightStrength * 0.42 + flick * 0.12;
+
+    // Cascading prayer wheel wave queue
+    for (let i = wheelWaveQueue.length - 1; i >= 0; i -= 1) {
+      const item = wheelWaveQueue[i];
+      item.delay -= dt;
+      if (item.delay <= 0) {
+        spinWheel(item.index, item.impulse, false);
+        wheelWaveQueue.splice(i, 1);
+      }
+    }
+
+    // Prayer wheels clockwise inertial rotation & smooth wooden-axle deceleration
+    for (let wi = 0; wi < prayerWheels.length; wi += 1) {
+      const w = prayerWheels[wi];
+      if (sustainedWheelSpin) {
+        const targetSpd = 4.5 + Math.sin(elapsed * 1.4 + w.phase) * 0.45;
+        w.speed += (targetSpd - w.speed) * (1 - Math.exp(-dt * 4.5));
+      }
+      if (w.speed > 0.002) {
+        w.pivot.rotation.y -= w.speed * dt; // Clockwise when viewed from above
+        if (!sustainedWheelSpin) {
+          w.speed *= Math.exp(-dt * 0.58);
+          w.speed = Math.max(0, w.speed - dt * 0.18);
+        }
+        w.drumMat.emissiveIntensity = 0.1 + Math.min(0.16, (w.speed / 8) * 0.16);
+      } else if (w.speed !== 0) {
+        w.speed = 0;
+        w.drumMat.emissiveIntensity = 0.1;
+      }
+    }
 
     // Postcards swaying on the hemp rope
     for (const slot of slots) {
@@ -6237,17 +7177,44 @@ function buildPassShrine({
 
   return {
     pickables,
-    center,
+    wheelPickables,
+    center: prayerCenter,
+    stupaWorld,
+    prayerCenter,
+    cairnCenter,
+    wheelCenter,
+    ropeCenter,
+    promptAnchors,
     update,
     addStone,
     releaseGlow,
     ringBell,
+    spinWheel,
+    spinAllWheels,
+    setSustainedWheelSpin,
+    isWheelSpinning,
+    wheelIndexFromWorldPoint,
     hangCard,
     removeCard,
     remoteRitual,
     slotCard: (idx) => slots[idx]?.card || null,
     ownCardCount: () => shrineState.cards.length,
-    refreshCards
+    refreshCards,
+    getDebugInfo: () => {
+      stupa.updateMatrixWorld(true);
+      const sb = new THREE.Box3().setFromObject(stupa);
+      return {
+        stupaPos: stupaWorld.toArray(),
+        stupaHeight: Number((sb.max.y - sb.min.y).toFixed(3)),
+        cairnPos: cairnCenter.toArray(),
+        wheelPos: wheelCenter.toArray(),
+        ropePos: ropeCenter.toArray(),
+        stupaToRopeDist: Number(Math.hypot(stupaWorld.x - ropeCenter.x, stupaWorld.z - ropeCenter.z).toFixed(2)),
+        wheelCount: prayerWheels.length,
+        wheelSpeeds: prayerWheels.map((w) => Number(w.speed.toFixed(2))),
+        wheelAngles: prayerWheels.map((w) => Number(w.pivot.rotation.y.toFixed(3)))
+      };
+    }
   };
 }
 
@@ -6879,7 +7846,7 @@ function buildMeadowCampground({ flatDirection, lateralDirection, meadowHeight }
   }
 
   // 4B. Right-side Circular Tibetan Prayer Flag Shrine (圆形经幡阵 + 玛尼石底座)
-  const circleOrigin = worldPoint(9.2, 10.6);
+  const circleOrigin = worldPoint(6.0, 15.2);
   const circleGroup = new THREE.Group();
   circleGroup.position.copy(circleOrigin);
 
@@ -7260,7 +8227,11 @@ function buildMeadowCampground({ flatDirection, lateralDirection, meadowHeight }
     { along: 0.6, lateral: 4.3, radius: 1.35, grass: 7, white: 3, pink: 2 },    // front-right natural edge
     { along: -0.3, lateral: -3.9, radius: 1.25, grass: 7, white: 3, pink: 2 },  // front-left natural edge
     { along: 10.2, lateral: 1.8, radius: 2.1, grass: 9, white: 3, pink: 2 },    // distant subtle alpine patch
-    { along: 9.2, lateral: 10.6, radius: 2.85, grass: 14, white: 6, pink: 5 },  // circling right prayer flag shrine
+    { along: 6.0, lateral: 15.2, radius: 2.85, grass: 14, white: 6, pink: 5 },  // circling right prayer flag shrine
+    { along: 13.2, lateral: -7.2, radius: 2.8, grass: 12, white: 5, pink: 4 },  // circling left Tibetan white stupa margin
+    { along: 11.6, lateral: 11.4, radius: 2.1, grass: 8, white: 4, pink: 3 },   // around tall prayer wheels margin
+    { along: 11.6, lateral: 19.6, radius: 1.8, grass: 7, white: 3, pink: 3 },   // around mani cairn right of prayer flags
+    { along: 4.6, lateral: 8.8, radius: 2.1, grass: 9, white: 4, pink: 3 },     // around independent postcard rope posts
     { along: 8.8, lateral: -8.6, radius: 2.5, grass: 16, white: 5, pink: 4 }    // grazing pasture around left yaks
   ];
 
@@ -7275,10 +8246,14 @@ function buildMeadowCampground({ flatDirection, lateralDirection, meadowHeight }
       const dist = (0.38 + Math.sqrt(seededRandom(floraSeed + 5)) * 0.88) * cluster.radius;
       const along = cluster.along + Math.cos(angle) * dist;
       const lateral = cluster.lateral + Math.sin(angle) * dist;
-      // Keep central walking path, interior canopy floor & Mani stone cairn clean
+      // Keep central walking path, interior canopy floor, stupa plinth, prayer wheels, cairn & postcard path clean
       if (Math.abs(lateral) < 2.25 && along < 7.2) continue;
       if (Math.hypot(along - 6.0, lateral - 3.8) < 2.15) continue;
-      if (Math.hypot(along - 9.2, lateral - 10.6) < 1.05) continue;
+      if (Math.hypot(along - 6.0, lateral - 15.2) < 1.05) continue;
+      if (Math.hypot(along - 13.2, lateral + 7.2) < 1.85) continue;
+      if (Math.hypot(along - 11.6, lateral - 19.6) < 0.85) continue;
+      if (Math.hypot(along - 11.6, lateral - 11.4) < 1.35) continue;
+      if (Math.hypot(along - 4.6, lateral - 8.8) < 1.25) continue;
       const wp = worldPoint(along, lateral);
       const scale = minScale + seededRandom(floraSeed + 11) * (maxScale - minScale);
       const rotY = seededRandom(floraSeed + 23) * Math.PI * 2;
@@ -7449,6 +8424,7 @@ function buildMeadowCampground({ flatDirection, lateralDirection, meadowHeight }
   const passShrine = buildPassShrine({
     group,
     worldPoint,
+    meadowHeight,
     baseHeading,
     flatDirection,
     registerObstacle,
@@ -9146,6 +10122,17 @@ function trySitAtPointer(clientX, clientY) {
     const shrineHits = seatRaycaster.intersectObjects(shrinePickables, false);
     if (shrineHits.length) {
       const u = shrineHits[0].object.userData || {};
+      if (u.shrineKind === "wheel") {
+        const idx = Number.isInteger(u.wheelIndex)
+          ? u.wheelIndex
+          : meadowCampground.shrine.wheelIndexFromWorldPoint(shrineHits[0].point);
+        spinPrayerWheelInteractive(idx, 5.8, true);
+        return true;
+      }
+      if (u.shrineKind === "cairn") {
+        triggerPlaceManiStone(false);
+        return true;
+      }
       if (u.shrineKind === "card") {
         const card = meadowCampground.shrine.slotCard(u.slotIndex);
         if (card) {
@@ -9179,39 +10166,120 @@ function trySitAtPointer(clientX, clientY) {
 }
 
 let suppressTapAction = false;
+let wheelDragActive = false;
+let lastSwipedWheelIdx = -1;
+let wheelLastSoundAt = 0;
+let wheelLastBroadcastAt = 0;
+
+function raycastPrayerWheel(clientX, clientY) {
+  const shrine = meadowCampground?.shrine;
+  const wheelPickables = shrine?.wheelPickables;
+  if (!wheelPickables?.length) return -1;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return -1;
+  seatPointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  seatPointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  seatRaycaster.setFromCamera(seatPointerNdc, camera);
+  const hits = seatRaycaster.intersectObjects(wheelPickables, false);
+  if (!hits.length) return -1;
+  const u = hits[0].object.userData || {};
+  if (Number.isInteger(u.wheelIndex)) return u.wheelIndex;
+  if (u.wheelRackBox && shrine.wheelIndexFromWorldPoint) {
+    return shrine.wheelIndexFromWorldPoint(hits[0].point);
+  }
+  return -1;
+}
+
+function spinPrayerWheelInteractive(wheelIndex, impulse = 5.6, withNeighbors = false) {
+  if (!meadowCampground?.shrine?.spinWheel?.(wheelIndex, impulse, withNeighbors)) return false;
+  if (localAvatar?.root) {
+    triggerAvatarRitual(localAvatar.root, "wheel", meadowCampground?.shrine?.wheelCenter);
+  }
+  const now = performance.now();
+  if (now - wheelLastSoundAt > 95) {
+    wheelLastSoundAt = now;
+    playShrineSound("wheel", 0.92, wheelIndex);
+  }
+  if (now - wheelLastBroadcastAt > 1250) {
+    wheelLastBroadcastAt = now;
+    sendShrineAction("wheel");
+  }
+  return true;
+}
 
 canvas.addEventListener("pointerdown", (event) => {
   if (!sceneEntered) return;
   suppressTapAction = Boolean(
     (musicPanel && !musicPanel.hidden) || (talkPanel && !talkPanel.hidden)
   );
-  dragging = true;
   pointerX = event.clientX;
   pointerY = event.clientY;
   pointerDownX = event.clientX;
   pointerDownY = event.clientY;
+
+  if (!suppressTapAction && !captureMode) {
+    const hitWheel = raycastPrayerWheel(event.clientX, event.clientY);
+    if (hitWheel >= 0) {
+      wheelDragActive = true;
+      lastSwipedWheelIdx = hitWheel;
+      dragging = false;
+      spinPrayerWheelInteractive(hitWheel, 7.2, true);
+      canvas.classList.add("dragging");
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+  }
+
+  wheelDragActive = false;
+  lastSwipedWheelIdx = -1;
+  dragging = true;
   canvas.classList.add("dragging");
   canvas.setPointerCapture(event.pointerId);
 });
 
 canvas.addEventListener("pointermove", (event) => {
-  if (!dragging || !sceneEntered) return;
+  if (!sceneEntered) return;
   const dx = event.clientX - pointerX;
   const dy = event.clientY - pointerY;
   pointerX = event.clientX;
   pointerY = event.clientY;
+
+  if (wheelDragActive) {
+    const hitWheel = raycastPrayerWheel(event.clientX, event.clientY);
+    if (hitWheel >= 0 && hitWheel !== lastSwipedWheelIdx) {
+      const swipeBoost = 7.2 + Math.min(4.0, Math.hypot(dx, dy) * 0.16);
+      if (lastSwipedWheelIdx >= 0 && Math.abs(hitWheel - lastSwipedWheelIdx) > 1) {
+        const step = hitWheel > lastSwipedWheelIdx ? 1 : -1;
+        for (let wi = lastSwipedWheelIdx + step; wi !== hitWheel; wi += step) {
+          meadowCampground?.shrine?.spinWheel?.(wi, swipeBoost * 0.92, false);
+        }
+      }
+      lastSwipedWheelIdx = hitWheel;
+      spinPrayerWheelInteractive(hitWheel, swipeBoost, false);
+    } else if (hitWheel >= 0 && Math.abs(dx) >= 4) {
+      const nudge = Math.min(3.6, Math.abs(dx) * 0.16);
+      meadowCampground?.shrine?.spinWheel?.(hitWheel, nudge, true);
+    }
+    return;
+  }
+
+  if (!dragging) return;
   const yawLimit = modelViewEnabled ? 2.45 : 1.18;
   yawTarget = clamp(yawTarget - dx * 0.0032, defaultYaw - yawLimit, defaultYaw + yawLimit);
   pitchTarget = clamp(pitchTarget - dy * 0.00235, -0.02, 0.22);
 });
 
 function endDrag(event) {
+  const wasWheelDrag = wheelDragActive;
   const wasDragging = dragging;
   const shouldSuppressTap = suppressTapAction;
+  wheelDragActive = false;
+  lastSwipedWheelIdx = -1;
   dragging = false;
   suppressTapAction = false;
   canvas.classList.remove("dragging");
   if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+  if (wasWheelDrag) return;
   if (wasDragging && event.type === "pointerup" && !shouldSuppressTap) {
     const moveDist = Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY);
     if (moveDist < 6) {
@@ -9277,6 +10345,17 @@ function leaveScene() {
   setTalkOpen(false);
   setMusicPanelOpen(false);
   setShareModalOpen(false);
+  closeShrineModal();
+  closeShrineCardModal();
+  stopActiveSustainedRituals();
+  lastShrinePromptKey = "hidden";
+  nearbyShrineZone = null;
+  if (shrinePromptButton) {
+    shrinePromptButton.hidden = true;
+    shrinePromptButton.classList.remove("is-active-ritual", "is-anchored");
+    shrinePromptButton.style.left = "";
+    shrinePromptButton.style.top = "";
+  }
   musicPlayer?.pauseCurrent(false);
   ambiencePlayer?.stop();
 
@@ -9528,6 +10607,7 @@ postcardButton?.addEventListener("click", exportMountainPostcard);
 // Pass Shrine UI, WebAudio ritual chimes, and postcard souvenir export
 // ===========================================================================
 const shrinePromptButton = document.querySelector("#shrinePromptButton");
+const shrinePromptLabel = document.querySelector("#shrinePromptLabel");
 const shrineModal = document.querySelector("#shrineModal");
 const shrineCloseBtn = document.querySelector("#shrineCloseBtn");
 const shrineTabRitual = document.querySelector("#shrineTabRitual");
@@ -9536,6 +10616,7 @@ const shrineRitualPane = document.querySelector("#shrineRitualPane");
 const shrineRopePane = document.querySelector("#shrineRopePane");
 const shrineStoneBtn = document.querySelector("#shrineStoneBtn");
 const shrineGlowBtn = document.querySelector("#shrineGlowBtn");
+const shrineWheelBtn = document.querySelector("#shrineWheelBtn");
 const shrineCatBar = document.querySelector("#shrineCatBar");
 const shrineCardForm = document.querySelector("#shrineCardForm");
 const shrineCardInput = document.querySelector("#shrineCardInput");
@@ -9556,7 +10637,7 @@ let shrineActiveCard = null;
 let shrineFeedbackTimer = null;
 let shrineAudioCtx = null;
 
-function playShrineSound(kind, gainScale = 1) {
+function playShrineSound(kind, gainScale = 1, pitchIdx = 0) {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -9610,6 +10691,58 @@ function playShrineSound(kind, gainScale = 1) {
         gain.gain.setValueAtTime(0.0005, now);
         gain.gain.linearRampToValueAtTime(amp * vol, now + 0.18);
         gain.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.05);
+      }
+    } else if (kind === "wheel") {
+      // Soft wooden spindle turn (filtered warm rustle + muted low wood thrum)
+      // paired with a very faint harmonic Tibetan bronze overtone
+      const sampleLen = Math.floor(ctx.sampleRate * 0.22);
+      const noiseBuf = ctx.createBuffer(1, sampleLen, ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < sampleLen; i += 1) {
+        const env = Math.sin((i / sampleLen) * Math.PI);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(340, now);
+      bp.Q.setValueAtTime(2.6, now);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.0005, now);
+      nGain.gain.linearRampToValueAtTime(0.045 * vol, now + 0.04);
+      nGain.gain.exponentialRampToValueAtTime(0.0004, now + 0.22);
+      noise.connect(bp).connect(nGain).connect(ctx.destination);
+      noise.start(now);
+
+      const woodOsc = ctx.createOscillator();
+      const woodGain = ctx.createGain();
+      woodOsc.type = "triangle";
+      woodOsc.frequency.setValueAtTime(146, now);
+      woodOsc.frequency.exponentialRampToValueAtTime(108, now + 0.16);
+      woodGain.gain.setValueAtTime(0.0006, now);
+      woodGain.gain.linearRampToValueAtTime(0.042 * vol, now + 0.02);
+      woodGain.gain.exponentialRampToValueAtTime(0.0004, now + 0.18);
+      woodOsc.connect(woodGain).connect(ctx.destination);
+      woodOsc.start(now);
+      woodOsc.stop(now + 0.2);
+
+      const pentatonic = [1, 1.06, 1.125, 1.2, 1.25, 1.333];
+      const ratio = pentatonic[Math.abs(Math.floor(pitchIdx || 0)) % pentatonic.length];
+      for (const [freq, amp, dur] of [
+        [880 * ratio, 0.026, 1.55],
+        [1320 * ratio, 0.011, 1.1]
+      ]) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.0004, now);
+        gain.gain.linearRampToValueAtTime(amp * vol, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0003, now + dur);
         osc.connect(gain).connect(ctx.destination);
         osc.start(now);
         osc.stop(now + dur + 0.05);
@@ -9741,25 +10874,235 @@ function exportShrineCardImage(card) {
   }
 }
 
-let lastShrinePromptVisible = false;
-function updateShrinePromptUi(x, z) {
-  if (!shrinePromptButton) return;
-  const center = meadowCampground?.shrine?.center;
-  const visible = Boolean(
-    center &&
-      sceneEntered &&
-      !captureMode &&
-      modelViewEnabled &&
-      !activeSeat &&
-      Math.hypot(x - center.x, z - center.z) <= 3.4
-  );
-  if (visible !== lastShrinePromptVisible) {
-    lastShrinePromptVisible = visible;
-    shrinePromptButton.hidden = !visible;
+let lastShrinePromptKey = "hidden";
+let nearbyShrineZone = null;
+let shrinePromptFlashTimer = null;
+let sustainedRitualInterval = null;
+const shrinePromptProjVec = new THREE.Vector3();
+
+function clearSustainedRitualLoop() {
+  if (sustainedRitualInterval) {
+    clearInterval(sustainedRitualInterval);
+    sustainedRitualInterval = null;
   }
 }
 
-shrinePromptButton?.addEventListener("click", () => openShrineModal("ritual"));
+function stopActiveSustainedRituals() {
+  clearSustainedRitualLoop();
+  meadowCampground?.shrine?.setSustainedWheelSpin?.(false);
+  if (localAvatar?.root) {
+    stopAvatarRitual(localAvatar.root);
+  }
+  lastShrinePromptKey = "";
+  if (localAvatar) updateShrinePromptUi(localAvatar.state.x, localAvatar.state.z);
+}
+
+function flashShrinePromptFeedback(expectedZone, flashKey, restoreKey) {
+  if (!shrinePromptLabel || nearbyShrineZone !== expectedZone) return;
+  shrinePromptLabel.textContent = t(flashKey);
+  clearTimeout(shrinePromptFlashTimer);
+  shrinePromptFlashTimer = window.setTimeout(() => {
+    if (shrinePromptLabel && nearbyShrineZone === expectedZone) {
+      shrinePromptLabel.textContent = t(restoreKey);
+    }
+  }, 4800);
+}
+
+function togglePrayerWheels(showModalFeedback = false) {
+  if (isLocalSustainedRitual("wheel")) {
+    clearSustainedRitualLoop();
+    meadowCampground?.shrine?.setSustainedWheelSpin?.(false);
+    if (localAvatar?.root) stopAvatarRitual(localAvatar.root, "wheel");
+    lastShrinePromptKey = "";
+    if (localAvatar) updateShrinePromptUi(localAvatar.state.x, localAvatar.state.z);
+    return;
+  }
+  clearSustainedRitualLoop();
+  meadowCampground?.shrine?.setSustainedWheelSpin?.(true);
+  if (localAvatar?.root) {
+    triggerAvatarRitual(localAvatar.root, "wheel", meadowCampground?.shrine?.wheelCenter, { sustained: true });
+  }
+  playShrineSound("wheel", 0.92, 0);
+  window.setTimeout(() => playShrineSound("wheel", 0.58, 2), 180);
+  const now = performance.now();
+  if (now - wheelLastBroadcastAt > 1250) {
+    wheelLastBroadcastAt = now;
+    sendShrineAction("wheel");
+  }
+  let chimeStep = 1;
+  sustainedRitualInterval = window.setInterval(() => {
+    if (!sceneEntered || !isLocalSustainedRitual("wheel")) {
+      clearSustainedRitualLoop();
+      meadowCampground?.shrine?.setSustainedWheelSpin?.(false);
+      return;
+    }
+    playShrineSound("wheel", 0.42, chimeStep % 6);
+    chimeStep += 1;
+    if (chimeStep % 2 === 0) sendShrineAction("wheel");
+  }, 2100);
+  lastShrinePromptKey = "";
+  if (localAvatar) updateShrinePromptUi(localAvatar.state.x, localAvatar.state.z);
+  if (showModalFeedback) showShrineFeedback(t("shrineWheelDone"));
+}
+
+function triggerPlaceManiStone(showModalFeedback = false) {
+  clearSustainedRitualLoop();
+  meadowCampground?.shrine?.setSustainedWheelSpin?.(false);
+  if (localAvatar?.root) {
+    triggerAvatarRitual(localAvatar.root, "stone", meadowCampground?.shrine?.cairnCenter, { sustained: false });
+  }
+  window.setTimeout(() => {
+    meadowCampground?.shrine?.addStone(true);
+    playShrineSound("stone", 1);
+    sendShrineAction("stone");
+  }, 320);
+  flashShrinePromptFeedback("cairn", "shrinePromptCairnDone", "shrinePromptCairn");
+  if (showModalFeedback) showShrineFeedback(t("shrineStoneDone"));
+}
+
+function toggleStupaPrayer(showModalFeedback = false) {
+  if (isLocalSustainedRitual("pray")) {
+    clearSustainedRitualLoop();
+    if (localAvatar?.root) stopAvatarRitual(localAvatar.root, "pray");
+    lastShrinePromptKey = "";
+    if (localAvatar) updateShrinePromptUi(localAvatar.state.x, localAvatar.state.z);
+    return;
+  }
+  clearSustainedRitualLoop();
+  meadowCampground?.shrine?.setSustainedWheelSpin?.(false);
+  const nearCairn = nearbyShrineZone === "cairn";
+  meadowCampground?.shrine?.releaseGlow(1, nearCairn);
+  if (localAvatar?.root) {
+    triggerAvatarRitual(localAvatar.root, "pray", meadowCampground?.shrine?.stupaWorld, { sustained: true });
+  }
+  playShrineSound("glow", 1);
+  sendShrineAction("glow");
+  sustainedRitualInterval = window.setInterval(() => {
+    if (!sceneEntered || !isLocalSustainedRitual("pray")) {
+      clearSustainedRitualLoop();
+      return;
+    }
+    meadowCampground?.shrine?.releaseGlow(0.75, false);
+    playShrineSound("glow", 0.36);
+  }, 5500);
+  lastShrinePromptKey = "";
+  if (localAvatar) updateShrinePromptUi(localAvatar.state.x, localAvatar.state.z);
+  if (showModalFeedback) showShrineFeedback(t("shrineGlowDone"));
+}
+
+function triggerNearbyShrineAction() {
+  if (isShrineModalOpen()) {
+    closeShrineModal();
+    return;
+  }
+  if (isLocalSustainedRitual("pray") || nearbyShrineZone === "prayer") {
+    toggleStupaPrayer(false);
+    return;
+  }
+  if (isLocalSustainedRitual("wheel") || nearbyShrineZone === "wheel") {
+    togglePrayerWheels(false);
+    return;
+  }
+  if (nearbyShrineZone === "cairn") {
+    triggerPlaceManiStone(false);
+    return;
+  }
+  if (nearbyShrineZone === "rope") {
+    openShrineModal("rope");
+    return;
+  }
+  openShrineModal("ritual");
+}
+
+function positionShrinePromptNearObject() {
+  if (!shrinePromptButton || shrinePromptButton.hidden || !nearbyShrineZone) return;
+  const anchor = meadowCampground?.shrine?.promptAnchors?.[nearbyShrineZone];
+  if (!anchor) {
+    shrinePromptButton.classList.remove("is-anchored");
+    shrinePromptButton.style.left = "";
+    shrinePromptButton.style.top = "";
+    return;
+  }
+  shrinePromptProjVec.copy(anchor).project(camera);
+  if (shrinePromptProjVec.z >= 1 || shrinePromptProjVec.z < -1) {
+    shrinePromptButton.classList.remove("is-anchored");
+    shrinePromptButton.style.left = "";
+    shrinePromptButton.style.top = "";
+    return;
+  }
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const rawX = (shrinePromptProjVec.x * 0.5 + 0.5) * vw;
+  const rawY = (-shrinePromptProjVec.y * 0.5 + 0.5) * vh;
+  const x = clamp(rawX, 112, vw - 112);
+  const y = clamp(rawY, 96, vh - 128);
+  shrinePromptButton.classList.add("is-anchored");
+  shrinePromptButton.style.left = `${Math.round(x)}px`;
+  shrinePromptButton.style.top = `${Math.round(y)}px`;
+}
+
+function updateShrinePromptUi(x, z) {
+  if (!shrinePromptButton) return;
+  const shrine = meadowCampground?.shrine;
+  const prayingNow = isLocalSustainedRitual("pray");
+  const spinningNow = isLocalSustainedRitual("wheel");
+  let zone = null;
+  if (shrine && sceneEntered && !captureMode && modelViewEnabled && !activeSeat) {
+    if (prayingNow) {
+      zone = "prayer";
+    } else if (spinningNow) {
+      zone = "wheel";
+    } else {
+      const dStupa = shrine.stupaWorld ? Math.hypot(x - shrine.stupaWorld.x, z - shrine.stupaWorld.z) : Infinity;
+      const dCairn = shrine.cairnCenter ? Math.hypot(x - shrine.cairnCenter.x, z - shrine.cairnCenter.z) : Infinity;
+      const dWheel = shrine.wheelCenter ? Math.hypot(x - shrine.wheelCenter.x, z - shrine.wheelCenter.z) : Infinity;
+      const dRope = shrine.ropeCenter ? Math.hypot(x - shrine.ropeCenter.x, z - shrine.ropeCenter.z) : Infinity;
+
+      const candidates = [
+        { id: "rope", dist: dRope, max: 2.9 },
+        { id: "cairn", dist: dCairn, max: 2.6 },
+        { id: "wheel", dist: dWheel, max: 2.9 },
+        { id: "prayer", dist: dStupa, max: 3.6 }
+      ].filter((c) => c.dist <= c.max);
+      candidates.sort((a, b) => a.dist - b.dist);
+      if (candidates.length) zone = candidates[0].id;
+    }
+  }
+  nearbyShrineZone = zone;
+  const activeFlag = prayingNow || spinningNow;
+  const key = zone ? `${zone}:${activeFlag ? "active" : "idle"}:${getLang()}` : "hidden";
+  if (key === lastShrinePromptKey) return;
+  lastShrinePromptKey = key;
+  if (!zone) {
+    shrinePromptButton.hidden = true;
+    shrinePromptButton.classList.remove("is-active-ritual", "is-anchored");
+    shrinePromptButton.style.left = "";
+    shrinePromptButton.style.top = "";
+    return;
+  }
+  let labelKey = "shrinePrompt";
+  let titleKey = "shrinePromptTitle";
+  if (zone === "prayer") {
+    labelKey = prayingNow ? "shrinePromptStopPray" : "shrinePrompt";
+    titleKey = prayingNow ? "shrinePromptStopPrayTitle" : "shrinePromptTitle";
+  } else if (zone === "wheel") {
+    labelKey = spinningNow ? "shrinePromptStopWheel" : "shrinePromptWheel";
+    titleKey = spinningNow ? "shrinePromptStopWheelTitle" : "shrinePromptWheelTitle";
+  } else if (zone === "cairn") {
+    labelKey = "shrinePromptCairn";
+    titleKey = "shrinePromptCairnTitle";
+  } else if (zone === "rope") {
+    labelKey = "shrinePromptRope";
+    titleKey = "shrinePromptRopeTitle";
+  }
+  shrinePromptButton.classList.toggle("is-active-ritual", activeFlag);
+  if (shrinePromptLabel) shrinePromptLabel.textContent = t(labelKey);
+  shrinePromptButton.title = t(titleKey);
+  shrinePromptButton.hidden = false;
+  positionShrinePromptNearObject();
+}
+
+shrinePromptButton?.addEventListener("click", triggerNearbyShrineAction);
 shrineCloseBtn?.addEventListener("click", closeShrineModal);
 shrineModal?.addEventListener("click", (e) => {
   if (e.target === shrineModal) closeShrineModal();
@@ -9768,18 +11111,21 @@ shrineTabRitual?.addEventListener("click", () => setShrineTab("ritual"));
 shrineTabRope?.addEventListener("click", () => setShrineTab("rope"));
 
 shrineStoneBtn?.addEventListener("click", () => {
-  meadowCampground?.shrine?.addStone(true);
-  playShrineSound("stone", 1);
-  sendShrineAction("stone");
-  showShrineFeedback(t("shrineStoneDone"));
+  closeShrineModal();
+  triggerPlaceManiStone(false);
 });
 
 shrineGlowBtn?.addEventListener("click", () => {
-  meadowCampground?.shrine?.releaseGlow(1);
-  playShrineSound("glow", 1);
-  sendShrineAction("glow");
-  showShrineFeedback(t("shrineGlowDone"));
+  closeShrineModal();
+  toggleStupaPrayer(false);
 });
+
+shrineWheelBtn?.addEventListener("click", () => {
+  closeShrineModal();
+  togglePrayerWheels(false);
+});
+
+window.__stillRoomShrineStatus = () => meadowCampground?.shrine?.getDebugInfo?.() || null;
 
 shrineCatBar?.addEventListener("click", (e) => {
   const btn = e.target.closest?.(".shrine-cat");
@@ -10220,8 +11566,7 @@ window.addEventListener("keydown", (event) => {
     return;
   }
   if (sceneEntered && !captureMode && (event.key === "f" || event.key === "F")) {
-    if (isShrineModalOpen()) closeShrineModal();
-    else openShrineModal("ritual");
+    triggerNearbyShrineAction();
     return;
   }
   if (!sceneEntered) {
@@ -10437,9 +11782,18 @@ function connectChat() {
       }
       if (packet.type === "shrine") {
         meadowCampground?.shrine?.remoteRitual(packet.action);
+        if (packet.fromId) {
+          const remote = remoteAvatars.get(String(packet.fromId));
+          if (remote?.root) {
+            const gestureMap = { glow: "pray", wheel: "wheel", stone: "stone" };
+            const gesture = gestureMap[packet.action];
+            if (gesture) triggerAvatarRitual(remote.root, gesture);
+          }
+        }
         if (packet.action === "stone") playShrineSound("stone", 0.35);
         else if (packet.action === "glow") playShrineSound("glow", 0.35);
         else if (packet.action === "card") playShrineSound("bell", 0.4);
+        else if (packet.action === "wheel") playShrineSound("wheel", 0.32, 2);
       }
       if (packet.type === "chat") {
         appendMessage(packet.name, packet.text);
@@ -10746,7 +12100,9 @@ onLangChange(() => {
   }
   ambiencePlayer?.updateUi();
   lastSeatPromptKey = "";
+  lastShrinePromptKey = "";
   updateSitPromptUi();
+  if (localAvatar) updateShrinePromptUi(localAvatar.state.x, localAvatar.state.z);
   syncShareModalDeviceUi();
   if (demoMode) updateDemoBadgeText();
   updateAtmosphere(new Date(), true);
@@ -10800,6 +12156,9 @@ renderer.setAnimationLoop(() => {
   const frameNow = performance.now();
   const activelyMoving =
     dragging ||
+    wheelDragActive ||
+    Boolean(localAvatar?.root?.userData?.rig?.ritual) ||
+    Boolean(meadowCampground?.shrine?.isWheelSpinning?.()) ||
     activeMoveKeys.size > 0 ||
     activeLookKeys.size > 0 ||
     Boolean(walkTarget) ||
@@ -10859,6 +12218,7 @@ renderer.setAnimationLoop(() => {
     camera.position.z = firstPersonPosition.z;
     camera.position.y = cameraEyeY;
   }
+  positionShrinePromptNearObject();
   sky.position.copy(camera.position);
 
   const drift = Math.sin(elapsed * 0.07) * 0.0013;
